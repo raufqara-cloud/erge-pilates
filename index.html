@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>Erge Pilates — integrity-refresh-mobile-stability-v1</title>
+<title>Erge Pilates — integrity-refresh-mobile-stability-v1-hotfix1</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#F4F6F4;color:#1a1a1a;min-height:100vh}
@@ -1698,7 +1698,7 @@ function render(){
     +'</div>';
   var _viewLabels={home:'Əsas səhifə',att:'Davamiyyət',cust:'Müştərilər',admin:'Admin',report:'Hesabat',kassa:'Kassa',leads:'CRM / Lead',bron:'Qrup Yerləri',clientRequests:'Müraciətlər'};
   var h='<a class="skip-link" href="#main-content">Əsas məzmuna keç</a><header class="topbar">'
-    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">integrity-refresh-mobile-stability-v1</small></div>'
+    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">integrity-refresh-mobile-stability-v1-hotfix1</small></div>'
     +'<button id="app-menu-toggle" class="menu-toggle" aria-controls="app-nav" aria-expanded="'+!!S.uiNavOpen+'" onclick="uiToggleMenu()">'
     +'<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>'
     +'<span class="menu-view-label">'+escHtml(_viewLabels[S.view]||'Menyu')+'</span><span class="menu-caption">Menyu</span></button>'
@@ -7482,8 +7482,9 @@ function reportMonthAttendance(month){
 
 async function fetchMovement(ym){
   if(!canSeeSalaryReport())return;
-  S.movLoading=true;
-  var ok=await readRefresh('movement','müştəri hərəkəti hesabatı',async function(){
+  var request={month:ym};
+  S.movLoading=request;
+  var reading=readRefresh('movement','müştəri hərəkəti hesabatı',async function(){
     var rows=await Promise.all([
       dbGetAll('customers','order=id',1000),
       dbGetAll('subscriptions','order=start_date,id',1000),
@@ -7499,9 +7500,23 @@ async function fetchMovement(ym){
     }
     return data;
   },function(data){if(S.reportMonth===ym)S.movData=data;},false);
-  if(!refreshReads.movement)S.movLoading=false;
-  if(S.view==='report'&&S.reportTab==='hareket')renderFreshData();
+  paintMovement();
+  var ok=await reading;
+  if(S.movLoading===request){
+    S.movLoading=false;
+    if(S.reportMonth!==ym)delete refreshErrors.movement;
+    paintMovement();
+  }
   return ok;
+}
+
+function paintMovement(){
+  if(S.view!=='report'||S.reportTab!=='hareket')return;
+  paintRegion('movement-results',rMovementResults());
+  var message=refreshMessages();
+  if(paintRegion('refresh-status',message)){
+    document.getElementById('refresh-status').hidden=!message;
+  }
 }
 
 async function refreshPartnerRecon(){
@@ -7564,9 +7579,13 @@ function rMovement(){
     +'<button class="btn btn-g" onclick="fetchMovement(S.reportMonth)">Hesabla</button>'
     +'</div>';
 
-  if(S.movLoading){
-    h+='<div class="empty"><span class="spin"></span> Hesablanır...</div>';
-    return h;
+  return h+'<div id="movement-results">'+rMovementResults()+'</div>';
+}
+
+function rMovementResults(){
+  var h='';
+  if(S.movLoading&&S.movLoading.month===S.reportMonth){
+    return '<div class="empty" role="status"><span class="spin"></span> Hesablanır...</div>';
   }
   if(!S.movData){
     h+='<div class="empty">Ay seçib \"Hesabla\" düyməsinə basın</div>';
