@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>Erge Pilates — row-limits-v1</title>
+<title>Erge Pilates — business-rules-v1</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#F4F6F4;color:#1a1a1a;min-height:100vh}
@@ -1204,6 +1204,10 @@ function subDiscountAmount(sub){
 function subDiscountNote(sub){
   return (sub&&sub.discount_note)?String(sub.discount_note):'';
 }
+// Endirim yalnız studio paketlərinə (partnyor və tək giriş deyil).
+function discountAllowed(terms){
+  return !!terms&&!terms.is_partner&&(parseInt(terms.sessions_total)||0)>1;
+}
 function calcSubDueFromDiscount(listPrice,discount){
   listPrice=money(listPrice||0);
   discount=money(discount||0);
@@ -1744,6 +1748,18 @@ async function doAtt(custId,subId,classTime,instId,attDate){
 }
 
 
+// Qüvvədə olan dondurma qeydləri: ləğv ediləndə abunə tarixi geri qayıdır və qeydin uzatdığı tarix artıq daxil olmur.
+function freezesInEffect(rows,endDate){
+  return (rows||[]).filter(function(r){return r.freeze_end&&r.freeze_end<=endDate;});
+}
+function freezeRecordDays(r){
+  if(!r.original_end_date)return parseInt(r.days_count)||0;
+  return Math.max(0,Math.round((new Date(r.freeze_end)-new Date(r.original_end_date))/86400000));
+}
+function subscriptionFreezes(subId){
+  return dbGet('freezes','subscription_id=eq.'+encodeURIComponent(subId)+'&order=freeze_start.desc,id.desc');
+}
+
 async function doFreeze(subId,days,note){
   if(S.saving)return;
   S.saving=true;
@@ -1753,6 +1769,9 @@ async function doFreeze(subId,days,note){
     validateSubscriptionRange(sub.start_date,sub.end_date);
     newEnd=addDays(sub.end_date,parseInt(days));
     await assertLinkedAttendanceFits(sub,sub.start_date,newEnd);
+    var used=freezesInEffect(await subscriptionFreezes(subId),sub.end_date).reduce(function(sum,r){return sum+freezeRecordDays(r);},0);
+    var total=used+parseInt(days);
+    if(total>7&&!confirm('Diqqət: bu abunəliyin cəmi dondurması '+total+' gün olacaq (əvvəlki '+used+' + yeni '+parseInt(days)+'). Bu, 7 gündən çoxdur.\n\nYenə də dondurulsun?'))return;
     freezeId=uid();
     await dbPost('freezes',{id:freezeId,subscription_id:subId,freeze_start:td(),freeze_end:newEnd,days_count:parseInt(days),original_end_date:sub.end_date,note:note||''});
     freezeRecorded=true;
@@ -1793,7 +1812,7 @@ function render(){
     +'</div>';
   var _viewLabels={home:'Əsas səhifə',att:'Davamiyyət',cust:'Müştərilər',admin:'Admin',report:'Hesabat',kassa:'Kassa',leads:'CRM / Lead',bron:'Qrup Yerləri',clientRequests:'Müraciətlər'};
   var h='<a class="skip-link" href="#main-content">Əsas məzmuna keç</a><header class="topbar">'
-    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">row-limits-v1</small></div>'
+    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">business-rules-v1</small></div>'
     +'<button id="app-menu-toggle" class="menu-toggle" aria-controls="app-nav" aria-expanded="'+!!S.uiNavOpen+'" onclick="uiToggleMenu()">'
     +'<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>'
     +'<span class="menu-view-label">'+escHtml(_viewLabels[S.view]||'Menyu')+'</span><span class="menu-caption">Menyu</span></button>'
@@ -2195,7 +2214,7 @@ function rDetail(){
         +'<div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px">'
         +'<span class="badge '+bc2+'">'+st2.txt+'</span>'
         +(frozen?'<span class="badge b-blue" style="font-size:10px">'+fmt(sub.freeze_end)+'-dek</span>':'')
-        +(sub.is_active&&!frozen&&st2.t!=='exp'?'<button class="btn btn-gray btn-sm" onclick="openFreeze(\''+sub.id+'\')">'+'Dondur'+'</button>':'')
+        +(sub.is_active&&st2.t!=='exp'?'<button class="btn btn-gray btn-sm" onclick="openFreeze(\''+sub.id+'\')">'+'Dondur'+'</button>':'')
       +(frozen?'<button class="btn btn-gray btn-sm" style="background:#FFF3E0;color:#E65100" onclick="editFreeze(\''+sub.id+'\')">✏ Donma</button>':'')
         +'<button class="btn btn-gray btn-sm" style="font-size:11px" onclick="openEditSub(\''+sub.id+'\')">✏ Düzəliş</button>'
         +'<button class="btn btn-gray btn-sm" style="color:#C62828" onclick="deleteSub(\''+sub.id+'\')">❌ Sil</button>'
@@ -2423,7 +2442,7 @@ function rModalAddSub(){
     +'<div class="fg"><label class="fl">Ödənilməli (AZN)</label><input class="fi" id="m-price-due" type="number" value="'+defP+'" readonly style="background:#f5f5f5"></div>'
     +'<div class="fg"><label class="fl">Ödənilən (AZN)</label><input class="fi" id="m-price-paid" type="number" value="'+defP+'"></div>'
     +'</div>'
-    +'<div class="fg"><label class="fl">Endirim qeydi (opsional)</label><input class="fi" id="m-discount-note" placeholder="Məsələn: kampaniya, xüsusi razılaşma"></div>'
+    +'<div class="fg"><label class="fl">Səbəb / kampaniya adı (endirim olanda məcburi)</label><input class="fi" id="m-discount-note" placeholder="Məsələn: kampaniya, xüsusi razılaşma"></div>'
     +'<div style="font-size:12px;color:#1565C0;background:#E3F2FD;padding:7px 10px;border-radius:7px;margin-bottom:10px" id="m-phint">Paket: '+defP+' AZN | Endirim: 0 AZN | Ödənilməli: '+defP+' AZN</div>'
     +'<div class="fg"><label class="fl">Ödəniş hesabı</label><select class="fs" id="m-account">'+acctOpts+'</select></div>'
     +'<div class="fg" style="margin-bottom:10px"><label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer"><input type="checkbox" id="m-pending"> <span style="color:#1565C0">Hələ başlamayıb — ilk məşqdə aktivləşəcək (borcla, ödənişsiz paket avtomatik gözləmədədir)</span></label></div>'
@@ -2465,7 +2484,7 @@ function rModalFreeze(){
     +'<div style="background:#f8faf8;border-radius:9px;padding:10px 12px;margin-bottom:14px">'
     +'<div style="font-size:13px;font-weight:600">'+sub.program_name+'</div>'
     +'<div style="font-size:12px;color:#888">Cari bitmə tarixi: '+fmt(sub.end_date)+'</div></div>'
-    +'<div class="fg"><label class="fl">Dondurma muddeti (gun, max 7)</label>'
+    +'<div class="fg"><label class="fl">Dondurma müddəti (gün, cəmi 7-dən çox olanda xəbərdarlıq)</label>'
     +'<input class="fi" id="m-fdays" type="number" min="1" max="30" value="7" oninput="updFP()"></div>'
     +'<div style="font-size:12px;color:#1565C0;background:#E3F2FD;padding:8px 11px;border-radius:7px;margin-bottom:10px" id="fp-prev">Yeni bitmə tarixi: '+fmt(addDays(sub.end_date,7))+'</div>'
     +'<div class="fg"><label class="fl">Qeyd (opsional)</label><input class="fi" id="m-fnote" placeholder="Məsələn: Xəstəlik"></div>'
@@ -7236,6 +7255,15 @@ async function saveTrialFeeVersion(){
   S.trialFeeSaving=false;render();
 }
 
+// Komissiya bazası: paketin satış günündəki qiyməti (business-rules-v1).
+// Satış qiyməti saxlanmayıbsa, abunənin başlama tarixində qüvvədə olan proqram qiyməti.
+function salaryPackagePrice(sub){
+  var atSale=money(sub.list_price_at_sale||0);
+  if(atSale>0)return atSale;
+  var terms=getProgramTermsAtSync(sub.program_id,sub.start_date||td())||getProgramById(sub.program_id);
+  return terms?money(terms.list_price):0;
+}
+
 async function fetchReport(month){
   if(!canSeeSalaryReport())return;
   var operator=S.currentUser;
@@ -7271,7 +7299,7 @@ async function fetchReport(month){
     // Fetch in batches of 100
     for(var b=0;b<subIds.length;b+=100){
       var batch=subIds.slice(b,b+100);
-      var subs=await dbGet('subscriptions','id=in.('+batch.join(',')+')'+'&select=id,price_paid,sessions_total,program_id');
+      var subs=await dbGet('subscriptions','id=in.('+batch.join(',')+')'+'&select=id,price_paid,sessions_total,program_id,list_price_at_sale,start_date');
       for(var i=0;i<subs.length;i++){subMap[subs[i].id]=subs[i];}
     }
 
@@ -7317,7 +7345,7 @@ async function fetchReport(month){
         if(a.class_date<cutoff){
           perSession=(sub.price_paid||0)/subSessions;
         } else {
-          perSession=prog?(prog.list_price||0)/subSessions:0;
+          perSession=salaryPackagePrice(sub)/subSessions;
         }
       } else {
         if(a.class_date<cutoff){
@@ -9392,7 +9420,7 @@ function rModalEditSub(){
     +'<div class="fg"><label class="fl">Ödənilməli (AZN)</label><input class="fi" id="es-due" type="number" value="'+due+'" readonly style="background:#f5f5f5"></div>'
     +'<div class="fg"><label class="fl">Ödənilən (AZN)</label><input class="fi" id="es-paid" type="number" value="'+paid+'"></div>'
     +'</div>'
-    +'<div class="fg"><label class="fl">Endirim qeydi (opsional)</label><input class="fi" id="es-discount-note" value="'+escHtml(dnote)+'" placeholder="Məsələn: kampaniya, xüsusi razılaşma"></div>'
+    +'<div class="fg"><label class="fl">Səbəb / kampaniya adı (endirim olanda məcburi)</label><input class="fi" id="es-discount-note" value="'+escHtml(dnote)+'" placeholder="Məsələn: kampaniya, xüsusi razılaşma"></div>'
     +'<div class="fg"><label class="fl">Qalan dərs sayı</label><input class="fi" id="es-remaining" type="number" value="'+realRemaining+'" readonly style="background:#f5f5f5"><div style="font-size:11px;color:#888;margin-top:4px">Qalıq real davamiyyət sayına görə hesablanır.</div></div>'
     +'<div class="mact"><button class="btn btn-gray" onclick="S.editSub=null;render()">Ləğv et</button>'
     +'<button class="btn btn-g" '+(S.saving?'disabled':'')+' onclick="submitEditSub()">Saxla</button></div>'
@@ -9446,6 +9474,10 @@ async function submitEditSub(){
   S.saving=true;
   try{
     var datesEdited=startEdited||endEdited;
+    var original=null;for(var oi=0;oi<D.subscriptions.length;oi++){if(D.subscriptions[oi].id===subId){original=D.subscriptions[oi];break;}}
+    var oldDiscount=original?subDiscountAmount(original):0;
+    if(listPrice>0&&discount>oldDiscount&&original&&(original.is_partner||(parseInt(original.sessions_total)||0)<=1)){alert('Partnyor və tək girişdə endirim yoxdur.');return;}
+    if(listPrice>0&&discount>0&&!discountNote&&(discount!==oldDiscount||subDiscountNote(original))){alert('Endirim üçün səbəb və ya kampaniya adı yazın.');return;}
     if(datesEdited)validateSubscriptionRange(start,end);
     var sub=await readSubscriptionDates(subId);
     if(datesEdited&&(sub.start_date!==startInput.defaultValue||sub.end_date!==endInput.defaultValue)){
@@ -9521,7 +9553,7 @@ async function updatePrice(){
     var hint=document.getElementById('m-phint');
     var price=money(prog.list_price);
     if(lp)lp.value=price;
-    if(disc)disc.value=0;
+    if(disc){disc.value=0;disc.readOnly=!discountAllowed(prog);disc.style.background=disc.readOnly?'#f5f5f5':'';}
     if(due)due.value=price;
     if(paid)paid.value=price;
     if(hint)hint.textContent='Paket: '+price+' AZN | Endirim: 0 AZN | Ödənilməli: '+price+' AZN | Qüvvədə: '+fmt(prog._valid_from||sd);
@@ -9556,6 +9588,8 @@ function submitSub(){
   var discountNote=noteEl?noteEl.value.trim():'';
   if(discount<0){alert('Endirim mənfi ola bilməz.');return;}
   if(discount>listPrice){alert('Endirim paket qiymətindən çox ola bilməz.');return;}
+  if(discount>0&&!discountAllowed(getProgramById(progId))){alert('Partnyor və tək girişdə endirim yoxdur.');return;}
+  if(discount>0&&!discountNote){alert('Endirim üçün səbəb və ya kampaniya adı yazın.');return;}
   var startDate=document.getElementById('m-startdate').value;
   var acctId=document.getElementById('m-account')?document.getElementById('m-account').value:'';
   var isPending=document.getElementById('m-pending')&&document.getElementById('m-pending').checked;
@@ -9596,15 +9630,20 @@ async function editFreeze(subId){
     var action=prompt('Nə etmək istəyirsiniz?\n1 - Donmanı ləğv et\n2 - Bitmə tarixini dəyiş\n\nRəqəm daxil edin (1 və ya 2):');
     var patch;
     if(action==='1'){
-      if(!confirm('Donma tamamilə ləğv edilsin? Abunəlik aktiv olacaq.'))return;
-      var records=await dbGet('freezes','subscription_id=eq.'+encodeURIComponent(subId)+'&order=freeze_start.desc,id.desc&limit=1');
-      var originalEnd=records&&records[0]&&records[0].original_end_date;
+      if(!confirm('Son dondurma ləğv edilsin?'))return;
+      var records=await subscriptionFreezes(subId);
+      var current=freezesInEffect(records,sub.end_date)[0]||records[0];
+      var originalEnd=current&&current.original_end_date;
       if(!isSubscriptionDate(originalEnd))throw new Error('Son dondurmanın ilkin bitmə tarixi tapılmadı.');
-      patch={freeze_end:null,end_date:originalEnd};
+      // Əvvəlki dondurma varsa, onun vəziyyəti qalır.
+      var earlier=freezesInEffect(records,originalEnd).length>0;
+      patch={freeze_end:earlier?originalEnd:null,end_date:originalEnd};
     }else if(action==='2'){
       var newDate=prompt('Yeni bitmə tarixi (YYYY-MM-DD):',sub.freeze_end);
       if(newDate===null)return;
       patch={freeze_end:newDate,end_date:newDate};
+      var rows=await subscriptionFreezes(subId);
+      var target=freezesInEffect(rows,sub.end_date)[0]||rows[0];
     }else return;
     await assertLinkedAttendanceFits(sub,sub.start_date,patch.end_date);
     await patchSubscriptionDates(sub,patch);
@@ -9615,8 +9654,7 @@ async function editFreeze(subId){
     invalidateDataIntegrityResults('Dondurma tarixi dəyişdi');
     // Yalnız son dondurma qeydi dəyişir; əvvəlkilərin tarixçəsi qalır.
     if(action==='2'){
-      var last=await dbGet('freezes','subscription_id=eq.'+encodeURIComponent(subId)+'&order=freeze_start.desc,id.desc&limit=1');
-      if(last&&last[0])await dbPatch('freezes','id=eq.'+encodeURIComponent(last[0].id),{freeze_end:patch.freeze_end});
+      if(target)await dbPatch('freezes','id=eq.'+encodeURIComponent(target.id),{freeze_end:patch.freeze_end});
     }
   }catch(e){alert((subscriptionUpdated?'Abunəlik yeniləndi. Dondurma tarixçəsini yoxlayın. ':'Xəta: ')+e.message);}
   finally{S.saving=false;render();}
@@ -12262,7 +12300,7 @@ function rLeadData(){
   if(S.leadsLoading)h+='<div class="al al-b"><span class="spin"></span> Leadlər yüklənir...</div>';
   if(S.leadsError)h+='<div class="lead-error">Leadlər yüklənmədi. '+(Array.isArray(S.leadsData)?'Əvvəlki məlumatlar köhnə ola bilər.':'')+' <button class="btn btn-gray btn-sm" onclick="fetchLeads()">Təkrar cəhd</button></div>';
   if(!S.leadsLoaded||(S.leadsError&&!Array.isArray(S.leadsData)))return h;
-  h+='<div class="lead-note">Göstəricilər yalnız yüklənmiş '+all.length+' qeyd əsasında hesablanır.'+(all.length>=500?' 500 qeyd limitinə çatılıb; daha köhnə qeydlər daxil olmaya bilər.':'')+'</div>';
+  h+='<div class="lead-note">Göstəricilər yalnız yüklənmiş '+all.length+' qeyd əsasında hesablanır.</div>';
   if(view==='work')h+=rTrialTodayPanel(all);
   if(view==='analytics')return h+(all.length?rLeadAnalyticsPanel(all):'<div class="lead-note">Yüklənmiş lead yoxdur.</div>');
   var active=['new','contacted','trial_scheduled','trial_done'],cnt={active:0,new:0,contacted:0,trial_scheduled:0,trial_done:0,converted:0,lost:0};
