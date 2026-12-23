@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>Erge Pilates — subscription-edit-guard-v1</title>
+<title>Erge Pilates — subscription-edit-guard-v2</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#F4F6F4;color:#1a1a1a;min-height:100vh}
@@ -1698,7 +1698,7 @@ function render(){
     +'</div>';
   var _viewLabels={home:'Əsas səhifə',att:'Davamiyyət',cust:'Müştərilər',admin:'Admin',report:'Hesabat',kassa:'Kassa',leads:'CRM / Lead',bron:'Qrup Yerləri',clientRequests:'Müraciətlər'};
   var h='<a class="skip-link" href="#main-content">Əsas məzmuna keç</a><header class="topbar">'
-    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">subscription-edit-guard-v1</small></div>'
+    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">subscription-edit-guard-v2</small></div>'
     +'<button id="app-menu-toggle" class="menu-toggle" aria-controls="app-nav" aria-expanded="'+!!S.uiNavOpen+'" onclick="uiToggleMenu()">'
     +'<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>'
     +'<span class="menu-view-label">'+escHtml(_viewLabels[S.view]||'Menyu')+'</span><span class="menu-caption">Menyu</span></button>'
@@ -9239,7 +9239,7 @@ async function submitEditSub(){
     else{due=sub.price_due;discount=sub.discount_amount;}
     if(datesEdited)Object.assign(patch,{start_date:start,end_date:end});
     // A finished subscription opens again only when the end date moves forward and sessions are left.
-    var reopenReason='',stillClosed=false;
+    var reopenReason='',stillClosed=false,closing=false;
     var finished=sub.status!=='pending'&&(sub.is_active===false||sub.end_date<td());
     if(finished&&endEdited&&end>sub.end_date){
       var left=null;
@@ -9253,15 +9253,20 @@ async function submitEditSub(){
         patch.is_active=true;
       }else stillClosed=sub.is_active===false;
     }
+    // Moving the end date back into the past closes the subscription again.
+    if(sub.status!=='pending'&&sub.is_active!==false&&endEdited&&end<sub.end_date&&end<td()){
+      if(!confirm('Bitmə tarixi keçmiş tarixə çəkilir: '+fmt(end)+'.\nAbunəlik bağlanacaq. Davam edilsin?'))return;
+      patch.is_active=false;closing=true;
+    }
     await patchSubscriptionDates(sub,patch);
     if(datesEdited)invalidateDataIntegrityResults('Abunəlik tarixləri dəyişdi');
     updateSubscriptionLocal(subId,Object.assign({},sub,patch));
     var rec=await recalcSubscriptionRemaining(subId);
     var remaining=rec&&rec.remaining!==undefined?rec.remaining:0;
     await logAudit('subscription',subId,'edit',
-      (reopenReason?'Abunəlik yenidən açıldı — ':'Abunəlik redaktə edildi — ')+before.customer_name+' | '+(sub.program_name||sub.program_id)+' | '+start+' → '+end+(reopenReason?' | Səbəb: '+reopenReason:''),
+      (reopenReason?'Abunəlik yenidən açıldı — ':closing?'Abunəlik bağlandı — ':'Abunəlik redaktə edildi — ')+before.customer_name+' | '+(sub.program_name||sub.program_id)+' | '+start+' → '+end+(reopenReason?' | Səbəb: '+reopenReason:''),
       before,Object.assign({},before,{start_date:start,end_date:end,price_due:due,price_paid:paid,discount_amount:discount,discount_note:discountNote,remaining:remaining,
-        is_active:patch.is_active===true?true:sub.is_active},reopenReason?{reopen_reason:reopenReason}:{}));
+        is_active:'is_active' in patch?patch.is_active:sub.is_active},reopenReason?{reopen_reason:reopenReason}:{}));
     if(stillClosed)alert('Dəyişiklik yadda saxlandı, amma abunəlik bağlı qaldı: qalan dərs yoxdur.');
     S.reportData=null;S.izlemeData=null;S.kassaData=null;
     if(S.editSub===subId)S.editSub=null;
