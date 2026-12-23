@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>Erge Pilates — dup-review-v1</title>
+<title>Erge Pilates — dup-review-v2</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#F4F6F4;color:#1a1a1a;min-height:100vh}
@@ -1782,7 +1782,7 @@ function render(){
     +'</div>';
   var _viewLabels={home:'Əsas səhifə',att:'Davamiyyət',cust:'Müştərilər',admin:'Admin',report:'Hesabat',kassa:'Kassa',leads:'CRM / Lead',bron:'Qrup Yerləri',clientRequests:'Müraciətlər'};
   var h='<a class="skip-link" href="#main-content">Əsas məzmuna keç</a><header class="topbar">'
-    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">dup-review-v1</small></div>'
+    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">dup-review-v2</small></div>'
     +'<button id="app-menu-toggle" class="menu-toggle" aria-controls="app-nav" aria-expanded="'+!!S.uiNavOpen+'" onclick="uiToggleMenu()">'
     +'<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>'
     +'<span class="menu-view-label">'+escHtml(_viewLabels[S.view]||'Menyu')+'</span><span class="menu-caption">Menyu</span></button>'
@@ -8073,12 +8073,14 @@ function findOrphanBrons(bookings,subs,customers,today){
     var r=out[k];r.slots.sort(function(a,b){return a.day-b.day||a.time.localeCompare(b.time);});return r;
   }).sort(function(a,b){return a.lastEnd.localeCompare(b.lastEnd)||a.name.localeCompare(b.name);});
 }
-// sure: eyni doğum tarixi + eyni telefon və ya ad. shared: yalnız eyni telefon (ailə ola bilər).
+// sure: eyni doğum tarixi + eyni telefon və ya ad. named: eyni ad, doğum tarixi ən azı birində yoxdur.
+// Yalnız ortaq telefon göstərilmir (ailə üzvləri).
 function findDuplicateCustomers(rows){
-  var byPhone={},byName={},sure=[],shared=[],seen={};
+  var byPhone={},byName={},byFull={},sure=[],named=[],seen={};
   rows.forEach(function(c){
     var p=phoneKey(c.phone),n=normalizeCustomerNameKey(c.name);
     if(p)(byPhone[p]=byPhone[p]||[]).push(c);
+    if(n)(byFull[n]=byFull[n]||[]).push(c);
     if(n&&c.birth_date)(byName[n+'~'+c.birth_date]=byName[n+'~'+c.birth_date]||[]).push(c);
   });
   function add(list,group){
@@ -8091,8 +8093,10 @@ function findDuplicateCustomers(rows){
     Object.keys(byBirth).forEach(function(d){add(sure,byBirth[d]);});
   });
   Object.keys(byName).forEach(function(k){add(sure,byName[k]);});
-  Object.keys(byPhone).forEach(function(p){add(shared,byPhone[p]);});
-  return{sure:sure,shared:shared};
+  Object.keys(byFull).forEach(function(n){
+    if(byFull[n].some(function(c){return !c.birth_date;}))add(named,byFull[n]);
+  });
+  return{sure:sure,named:named};
 }
 // Qərar audit_logs-da saxlanır (entity_type=customer_dup). Müştəri datası dəyişmir; son qeyd qüvvədədir.
 function dupKey(g){return g.map(function(c){return c.id;}).sort().join(',');}
@@ -8146,7 +8150,7 @@ function rAdminList(kind){
   var st=(S.adminLists||{})[kind]||{};
   var h='<div style="font-size:12px;color:#555;margin-bottom:10px">'+(kind==='brons'
     ?'Aktiv sabit bronu olan, amma açıq abunəsi olmayan müştərilər. Yalnız siyahıdır, heç nə silinmir.'
-    :'Eyni telefonu və ya eyni ad və doğum tarixini daşıyan kartlar. Yalnız siyahıdır, heç nə birləşdirilmir.')+'</div>';
+    :'Eyni doğum tarixi ilə eyni telefon və ya ad, həmçinin doğum tarixi olmayan eyni adlı kartlar. Yalnız siyahıdır, heç nə birləşdirilmir.')+'</div>';
   h+='<button class="btn btn-b btn-sm" onclick="runAdminList(\''+kind+'\')" '+(st.loading?'disabled':'')+'>'+(st.loading?'<span class="spin"></span> Yüklənir...':'🔍 Siyahını hazırla')+'</button>';
   if(st.error)return h+'<div style="color:#C62828;font-size:12px;margin-top:8px">Xəta: '+escHtml(st.error)+'</div>';
   if(!st.data)return h;
@@ -8171,7 +8175,7 @@ function rAdminList(kind){
       +'<div style="margin-top:6px">'+foot+'</div></div>';
   }
   function title(t,n){return '<div style="font-weight:600;font-size:13px;margin:10px 0 6px">'+t+': '+n+'</div>';}
-  [['sure','Çox güman dublikat (eyni doğum tarixi + telefon və ya ad)'],['shared','Ortaq telefon (ailə ola bilər)']].forEach(function(part){
+  [['sure','Çox güman dublikat (eyni doğum tarixi + telefon və ya ad)'],['named','Eyni ad-soyad, doğum tarixi yoxdur']].forEach(function(part){
     var open=[];
     st.data[part[0]].forEach(function(g){
       var key=dupKey(g),mk=marks[key];
