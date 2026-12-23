@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>Erge Pilates — load-speed-v1</title>
+<title>Erge Pilates — row-limits-v1</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#F4F6F4;color:#1a1a1a;min-height:100vh}
@@ -1793,7 +1793,7 @@ function render(){
     +'</div>';
   var _viewLabels={home:'Əsas səhifə',att:'Davamiyyət',cust:'Müştərilər',admin:'Admin',report:'Hesabat',kassa:'Kassa',leads:'CRM / Lead',bron:'Qrup Yerləri',clientRequests:'Müraciətlər'};
   var h='<a class="skip-link" href="#main-content">Əsas məzmuna keç</a><header class="topbar">'
-    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">load-speed-v1</small></div>'
+    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">row-limits-v1</small></div>'
     +'<button id="app-menu-toggle" class="menu-toggle" aria-controls="app-nav" aria-expanded="'+!!S.uiNavOpen+'" onclick="uiToggleMenu()">'
     +'<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>'
     +'<span class="menu-view-label">'+escHtml(_viewLabels[S.view]||'Menyu')+'</span><span class="menu-caption">Menyu</span></button>'
@@ -5212,7 +5212,7 @@ async function loadTrialPlannerDate(date){
   try{
     if(!date||date<trialLocalToday())throw new Error('Bu gün və ya sonrakı tarix seçin.');
     var mon=getWeekMonday(date),end=dateAddDays(mon,27);
-    var results=await Promise.all([dbGet('bookings','is_active=eq.true&order=day_of_week,time_slot'),dbGet('booking_exceptions','exception_date=gte.'+mon+'&exception_date=lte.'+end)]);
+    var results=await Promise.all([dbGetAll('bookings','is_active=eq.true&order=day_of_week,time_slot,id',1000),dbGetAll('booking_exceptions','exception_date=gte.'+mon+'&exception_date=lte.'+end+'&order=exception_date,id',1000)]);
     if(S.trialPlanner!==m||m.date!==date)return;
     S.bronData=results[0]||[];var ids={};(results[1]||[]).forEach(function(e){ids[e.id]=true;});
     S.bronExceptions=(results[1]||[]).concat((S.bronExceptions||[]).filter(function(e){return !ids[e.id];}));
@@ -8696,7 +8696,7 @@ async function checkExistingImports(){
   if(!S.kassaImport)return;
   S.kassaImport.checking=true;render();
   try{
-    var existing=await dbGet('transactions','id=like.IMP*&select=id&limit=10000');
+    var existing=await dbGetAll('transactions','id=like.IMP*&select=id&order=id',1000);
     S.kassaImport.existingCount=(existing||[]).length;
   }catch(e){
     S.kassaImport.error='Yoxlamaq mümkün olmadı: '+e.message;
@@ -8707,7 +8707,7 @@ async function checkExistingImports(){
 }
 
 async function deleteExistingImports(){
-  if(!confirm('Bütün IMP* qeydlərini silmək istədiyinizdən əminsinizmi?\\n\\nBu əməliyyat geri qaytarıla bilməz.'))return;
+  if(!confirm(S.kassaImport.existingCount+' import qeydi silinəcək.\n\nBütün IMP* qeydlərini silmək istədiyinizdən əminsinizmi?\n\nBu əməliyyat geri qaytarıla bilməz.'))return;
   S.kassaImport.deleting=true;render();
   try{
     var r=await fetch(BASE+'/transactions?id=like.IMP*',{method:'DELETE',headers:Object.assign({},H,{'Prefer':'return=minimal'})});
@@ -10013,7 +10013,7 @@ async function fetchZCloseHistory(){
   if(S.zCloseLoading||!canSeeSensitiveKassa())return;
   S.zCloseLoading=true;
   await readRefresh('dailyClose','gün bağlama tarixçəsi',async function(){
-    try{return await dbGet('daily_closes','order=date.desc&limit=30');}
+    try{return await dbGetAll('daily_closes','order=date.desc',1000);}
     catch(e){if(e.message&&e.message.indexOf('does not exist')>=0)return 'no_table';throw e;}
   },function(rows){S.zCloseHistory=rows;},false);
   if(!refreshReads.dailyClose)S.zCloseLoading=false;
@@ -11360,7 +11360,7 @@ async function repairAllSubscriptions(){
   if(!confirm('Bütün müştərilərin abunə qalıqları real davamiyyət sayına görə yenidən hesablanacaq.\nBu əməliyyat bir neçə dəqiqə çəkə bilər. Davam edilsin?'))return;
   S.saving=true;render();
   try{
-    var allSubs=await dbGet('subscriptions','is_active=eq.true&order=customer_id');
+    var allSubs=await dbGetAll('subscriptions','is_active=eq.true&order=customer_id,id',1000);
     var count=0;
     for(var i=0;i<allSubs.length;i++){
       if(!allSubs[i].is_partner){
@@ -12073,7 +12073,7 @@ async function fetchLeads(force){
   S.leadsError=false;
   var user=S.currentUser;
   var ok=await readRefresh('leads','CRM və sınaqlar',function(){
-    return dbGet('leads','select=*&order=created_at.desc,id&limit=500');
+    return dbGetAll('leads','select=*&order=created_at.desc,id',1000);
   },function(rows){
     S.leadsData=rows;
   },false);
