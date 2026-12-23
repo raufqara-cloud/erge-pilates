@@ -420,6 +420,48 @@ body:has(.ov){overflow:hidden}
  .birthday-note { max-width:100%; }
 }
 
+/* audit-log-ux-v1 */
+#aud-root{display:block}
+.aud-chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px}
+.aud-chip{border:1px solid #dde6df;background:#fff;color:#20352d;border-radius:20px;padding:7px 13px;font-size:13px;cursor:pointer;min-height:36px}
+.aud-chip.on{background:#117957;border-color:#117957;color:#fff;font-weight:600}
+.aud-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:10px}
+.aud-extra{grid-template-columns:repeat(4,minmax(0,1fr))}
+.aud-toggle{display:none}
+.aud-field{display:block;min-width:0;position:relative}
+.aud-field>span{display:block;font-size:12px;font-weight:600;color:#617269;margin-bottom:4px}
+.aud-field .fi,.aud-field .fs{min-height:40px}
+.aud-amount{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.aud-picked{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:40px;padding:0 4px 0 12px;border:1px solid #117957;background:#E8F5EF;border-radius:8px;font-size:13px}
+.aud-picked button{border:0;background:none;font-size:20px;cursor:pointer;min-width:36px;min-height:36px;color:#0F6E56}
+.aud-sugg{position:absolute;left:0;right:0;top:100%;z-index:20;background:#fff;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.14);overflow:hidden}
+.aud-sugg:empty{display:none}
+.aud-sugg-item{display:flex;justify-content:space-between;gap:10px;width:100%;text-align:left;border:0;border-bottom:1px solid #f0f0f0;background:#fff;padding:10px 12px;font-size:13px;cursor:pointer}
+.aud-sugg-item:hover,.aud-sugg-item:focus{background:#E8F5EF}
+.aud-sugg-item span{color:#888;white-space:nowrap}
+.aud-sugg-empty{padding:10px 12px;font-size:13px;color:#888}
+.aud-tools{border-top:1px solid #eef1ee;padding-top:10px}
+.aud-spacer{flex:1}
+.aud-count{font-size:13px;color:#617269;margin:6px 0}
+.aud-day{font-size:12px;font-weight:700;color:#617269;margin:16px 0 8px;text-transform:uppercase;letter-spacing:.4px}
+.aud-row{display:flex;gap:10px;border:1px solid #e5ebe6;border-left:4px solid #1565C0;border-radius:10px;padding:10px 12px;margin-bottom:8px;background:#fff}
+.aud-row.aud-create{border-left-color:#1D9E75}.aud-row.aud-delete{border-left-color:#B32632}
+.aud-icon{font-size:18px;line-height:1.3}
+.aud-main{flex:1;min-width:0;overflow-wrap:anywhere}
+.aud-head{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.aud-title{font-weight:700;font-size:14px}
+.aud-badge{font-size:11px;font-weight:600;border-radius:20px;padding:2px 9px;background:#E3F2FD;color:#1565C0}
+.aud-create .aud-badge{background:#E1F5EE;color:#0F6E56}.aud-delete .aud-badge{background:#FFEBEE;color:#B32632}
+.aud-money{margin-left:auto;font-weight:700;font-size:15px;white-space:nowrap}
+.aud-link{border:0;background:none;padding:2px 0;font-size:13px;font-weight:600;color:#0F6E56;cursor:pointer;text-decoration:underline;text-align:left}
+.aud-name{font-size:13px;font-weight:600}
+.aud-summary{font-size:13px;color:#444}
+.aud-details{margin-top:4px}.aud-details>summary{cursor:pointer;font-size:12px;color:#117957}
+.aud-details table{display:block;max-width:100%;overflow-x:auto}
+.aud-meta{display:flex;flex-wrap:wrap;gap:12px;font-size:12px;color:#888;margin-top:6px}
+.aud-more{display:block;width:100%;margin-top:6px}
+@media(max-width:1000px){.aud-extra{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.aud-grid{grid-template-columns:1fr}.aud-extra{display:none}.aud-extra.open{display:grid}.aud-toggle{display:block;width:100%;min-height:40px;margin-bottom:10px;border:1px solid #dde6df;border-radius:8px;background:#f8faf8;color:#20352d;font-size:13px;cursor:pointer}.aud-chip{padding:6px 11px}.aud-spacer{flex-basis:100%;height:0}}
 </style>
 </head>
 <body>
@@ -495,11 +537,7 @@ var S={uiNavOpen:false,view:'home',loading:true,saving:false,err:null,selCust:nu
   slotSinglePayData:{},
   auditLoading:false,
   auditResults:null,
-  auditLogDate:null,
-  auditLogLimit:50,
-  auditLogEntityType:'',
-  auditLogAction:'',
-  auditLogUser:'',
+  al:null,
   adminOpenSections:{progs:false,insts:false,accts:false,excel:false,audit:false},
   auditOpenChecks:{c1:false,c2:false,c3:false,c4:false,c5:false,c6:false},
   leadsData:null,leadsLoading:false,leadsLoaded:false,leadsError:false,leadView:"work",leadQuick:"all",leadDraft:null,
@@ -647,8 +685,17 @@ var AUDIT_FIELD_LABELS={
   sessions_total:'Dərs sayı',remaining:'Qalıq',
   price_due:'Ödənilməli',price_paid:'Ödənilən',
   status:'Status',freeze_end:'Donma bitmə tarixi',
-  discount_amount:'Endirim',discount_note:'Endirim qeydi'
+  discount_amount:'Endirim',discount_note:'Endirim qeydi',
+  type:'Tip',category:'Kateqoriya',date:'Tarix',amount:'Məbləğ',account_id:'Hesab ID',description:'Açıqlama',
+  staff_member_name:'İşçi',staff_role:'Rol',subscription_id:'Sub ID',customer_id:'Müştəri ID',
+  source:'Mənbə',follow_up_date:'Növbəti əlaqə',assigned_to:'Cavabdeh',interested_program:'Proqram',preferred_time:'Vaxt',
+  lost_reason:'İtirilmə səbəbi',consent_given:'Razılıq',days_count:'Gün sayı',intended_end_date:'Nəzərdə tutulan bitmə',
+  expected_kassa:'Gözlənən kassa',expected_bank:'Gözlənən bank',actual_kassa:'Faktiki kassa',actual_bank:'Faktiki bank',
+  diff_kassa:'Kassa fərqi',diff_bank:'Bank fərqi',row_count:'Sətir sayı',total_rows:'Cəmi sətir',failed_rows:'Xətalı sətir',
+  full_name:'Ad',role:'Vəzifə',linked_instructor_id:'Təlimatçı ID',is_active:'Aktiv',commission_pct:'Komissiya %',
+  name:'Ad',list_price:'Qiymət',duration_days:'Müddət (gün)',is_partner:'Partner',base_amount:'Əsas məbləğ',date_update_failed:'Tarix yazılmadı'
 };
+var AUDIT_PRIVATE_LABELS={name:'Ad',phone:'Telefon',instagram_username:'Instagram',contact_note:'Əlaqə qeydi',notes:'Qeydlər',goal:'Məqsəd'};
 function renderAuditDiff(oldVal, newVal, entityType, action){
   if(!oldVal&&!newVal)return'';
   try{
@@ -673,6 +720,28 @@ function renderAuditDiff(oldVal, newVal, entityType, action){
         +'<td style="padding:2px 4px;color:#aaa;font-size:10px">→</td>'
         +'<td style="padding:2px 6px;color:#1D9E75;font-size:11px;white-space:nowrap">'+escHtml(nv||'—')+'</td>'
         +'</tr>';
+    }
+    // audit-coverage-v1: escaped old → new view for the records added by this build.
+    var src=(new_&&new_.source_flow)||(old_&&old_.source_flow)||'';
+    var covered=['freeze','daily_close','staff_member'].indexOf(entityType)>=0
+      ||(entityType==='instructor'&&(action==='edit'))
+      ||(entityType==='program'&&['create','delete','edit'].indexOf(action)>=0&&src!=='submitEditProg')
+      ||(entityType==='lead'&&(action==='create'||action==='edit'))
+      ||(entityType==='attendance'&&action==='edit')
+      ||(entityType==='transaction'&&(action==='update'||action==='edit'||action==='post'||action==='import'||src==='deleteExistingImports'));
+    if(covered){
+      var o=old_||{},n=new_||{},rows=[],chips=[];
+      var keys=Object.keys(Object.assign({},o,n)).filter(function(k){return k!=='source_flow'&&k!=='changed_private_fields'&&k!=='id';});
+      var str=function(v){return v===null||v===undefined?'':v===true?'bəli':v===false?'xeyr':typeof v==='object'?JSON.stringify(v):String(v);};
+      keys.forEach(function(k){
+        var lbl=AUDIT_FIELD_LABELS[k]||k;
+        if(old_&&new_&&k in o){
+          if(str(o[k])!==str(n[k]))rows.push(_diffRow(lbl,str(o[k]),str(n[k])));
+        }else chips.push(_chip(lbl,str((new_?n:o)[k])));
+      });
+      var priv=(n.changed_private_fields||[]).map(function(k){return AUDIT_PRIVATE_LABELS[k]||k;});
+      if(priv.length)chips.push(_chip('Dəyişdi (dəyər saxlanmır)',priv.join(', ')));
+      return (rows.length?'<table style="border-collapse:collapse;margin-top:2px">'+rows.join('')+'</table>':'')+_chips(chips);
     }
     // A) customer/create — manual or lead_convert
     if(entityType==='customer'&&action==='create'){
@@ -1023,6 +1092,8 @@ function renderFreshData(){
   }else if(S.view==='bron'&&document.getElementById('wl-search')){
     paintRegion('wl-list',rWlListHtml());
     paintRegion('wl-nav-count',waitlistNavCount());
+  }else if(S.view==='admin'&&document.activeElement&&document.activeElement.closest&&document.activeElement.closest('#aud-filters')){
+    return;
   }else render();
 }
 async function readRefresh(key,label,load,apply,show){
@@ -1665,20 +1736,22 @@ async function doAtt(custId,subId,classTime,instId,attDate){
 async function doFreeze(subId,days,note){
   if(S.saving)return;
   S.saving=true;
-  var freezeRecorded=false;
+  var freezeRecorded=false,sub=null,newEnd=null;
   try{
-    var sub=await readSubscriptionDates(subId);
+    sub=await readSubscriptionDates(subId);
     validateSubscriptionRange(sub.start_date,sub.end_date);
-    var newEnd=addDays(sub.end_date,parseInt(days));
+    newEnd=addDays(sub.end_date,parseInt(days));
     await assertLinkedAttendanceFits(sub,sub.start_date,newEnd);
     await dbPost('freezes',{id:uid(),subscription_id:subId,freeze_start:td(),freeze_end:newEnd,days_count:parseInt(days),original_end_date:sub.end_date,note:note||''});
     freezeRecorded=true;
     await patchSubscriptionDates(sub,{end_date:newEnd,freeze_end:newEnd});
+    logFreezeAudit('create','Dondurma '+parseInt(days)+' gün',sub,auditPick(sub,['end_date','freeze_end']),{end_date:newEnd,freeze_end:newEnd,days_count:parseInt(days),source_flow:'doFreeze'});
     updateSubscriptionLocal(subId,{end_date:newEnd,freeze_end:newEnd});
     invalidateDataIntegrityResults('Dondurma tarixi dəyişdi');
     S.showFreeze=false;
   }catch(e){
     if(freezeRecorded)S.showFreeze=false;
+    if(freezeRecorded)logFreezeAudit('create','Dondurma qeydi yazıldı, abunə tarixi təsdiqlənmədi',sub,auditPick(sub,['end_date','freeze_end']),{days_count:parseInt(days),intended_end_date:newEnd,date_update_failed:true,source_flow:'doFreeze'});
     alert((freezeRecorded?'Dondurma qeydi yazıldı. Abunəliyin tarixini yeniləyib yoxlayın. ':'Xəta: ')+e.message);
   }finally{S.saving=false;if(!S.showFreeze)render();}
 }
@@ -1698,7 +1771,7 @@ function render(){
     +'</div>';
   var _viewLabels={home:'Əsas səhifə',att:'Davamiyyət',cust:'Müştərilər',admin:'Admin',report:'Hesabat',kassa:'Kassa',leads:'CRM / Lead',bron:'Qrup Yerləri',clientRequests:'Müraciətlər'};
   var h='<a class="skip-link" href="#main-content">Əsas məzmuna keç</a><header class="topbar">'
-    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">search-speed-v1</small></div>'
+    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">audit-log-v1</small></div>'
     +'<button id="app-menu-toggle" class="menu-toggle" aria-controls="app-nav" aria-expanded="'+!!S.uiNavOpen+'" onclick="uiToggleMenu()">'
     +'<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>'
     +'<span class="menu-view-label">'+escHtml(_viewLabels[S.view]||'Menyu')+'</span><span class="menu-caption">Menyu</span></button>'
@@ -2035,7 +2108,8 @@ function rDetail(){
     +'<div style="font-size:12px;color:#999">'+c.phone+(c.birth_date?' - '+fmt(c.birth_date):'')+'</div></div>'
     +'<span class="badge '+bc+'" style="margin-left:auto">'+st.txt+'</span>'
     +'<button class="btn btn-gray btn-sm" onclick="refreshCustomerView()">↻ Yenilə</button>'
-    +'<button class="btn btn-gray btn-sm" onclick="S.editCust=\''+c.id+'\';render()">✏ Düzəliş</button></div>'
+    +'<button class="btn btn-gray btn-sm" onclick="S.editCust=\''+c.id+'\';render()">✏ Düzəliş</button>'
+    +(canSeeAdmin()?'<button class="btn btn-gray btn-sm" onclick="audOpenCustomer(\''+c.id+'\')">🕘 Tarixçə</button>':'')+'</div>'
     // Stats row
     +'<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:14px">'
     +'<div style="background:#f8faf8;border:1px solid #e8ede8;border-radius:9px;padding:10px;text-align:center">'
@@ -7887,8 +7961,8 @@ function toggleAdminSection(key){
   if(!S.adminOpenSections)S.adminOpenSections={progs:false,insts:false,accts:false,excel:false,audit:false,auditlog:false};
   S.adminOpenSections[key]=!S.adminOpenSections[key];
   // Auto-load audit log rows when section is opened for the first time
-  if(key==='auditlog'&&S.adminOpenSections['auditlog']&&!S.auditLogData&&!S.auditLogLoading){
-    loadAuditLog();
+  if(key==='auditlog'&&S.adminOpenSections['auditlog']&&!audState().rows&&!audState().loading){
+    setTimeout(function(){loadAuditLog();},0);
   }
   if(key==='trialFee'&&S.adminOpenSections.trialFee)loadTrialFeeAdmin();
   if(key==='insts'&&S.adminOpenSections['insts']&&!S.commRulesCache&&!S.commRulesLoading){
@@ -8107,98 +8181,10 @@ function rAdmin(){
   h+='</div>';
 
   // ── AUDİT LOG ──
-  h+='<div style="background:#fff;border:1px solid #eaeaea;border-radius:12px;margin-bottom:8px;overflow:hidden">';
+  h+='<div style="background:#fff;border:1px solid #eaeaea;border-radius:12px;margin-bottom:8px">';
   h+=rAdminAccHdr('auditlog','🗒️','Audit Log','Aktiv','b-green');
   if(sec.auditlog){
-    h+='<div style="padding:12px 16px">';
-    h+='<div style="font-size:12px;color:#888;margin-bottom:10px">Abunəlik yaradılması/redaktəsi, davamiyyət silinməsi, ödəniş və manual əməliyyatlar qeyd olunur.</div>';
-    // Filter row
-    h+='<div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:12px">';
-    h+='<input class="fi" type="date" id="al-date" value="'+(S.auditLogDate||'')+'" style="width:auto;font-size:13px;padding:6px 10px" '
-      +'onchange="S.auditLogDate=this.value||null;S.auditLogData=null;render()">';
-    h+='<select class="fs" id="al-limit" style="width:auto;font-size:13px;padding:6px 10px" '
-      +'onchange="S.auditLogLimit=parseInt(this.value)||50;S.auditLogData=null;render()">';
-    var _limits=[50,100,200];
-    for(var _li=0;_li<_limits.length;_li++){
-      h+='<option value="'+_limits[_li]+'"'+( (S.auditLogLimit||50)===_limits[_li]?' selected':'')+'>'+_limits[_li]+'</option>';
-    }
-    h+='</select>';
-    h+='<button class="btn btn-gray btn-sm" onclick="S.auditLogDate=td();S.auditLogData=null;render();loadAuditLog()">📅 Bugün</button>';
-    h+='<button class="btn btn-gray btn-sm" onclick="S.auditLogDate=null;document.getElementById(\'al-date\')&&(document.getElementById(\'al-date\').value=\'\');S.auditLogData=null;render();loadAuditLog()">📋 Son qeydlər</button>';
-    // Entity type filter
-    h+='<select class="fs" style="width:auto;font-size:13px;padding:6px 10px" onchange="S.auditLogEntityType=this.value;S.auditLogData=null;render()">';
-    var _etypes=["","subscription","attendance","transaction","customer","booking","account","program","instructor","freeze","lead","waitlist","app_user"];
-    var _etlabels=["Obyekt tipi","subscription","attendance","transaction","customer","booking","account","program","instructor","freeze","Lead / CRM Lead","Gözləmə Siyahısı","App User / İstifadəçi"];
-    for(var _ei=0;_ei<_etypes.length;_ei++){h+='<option value="'+_etypes[_ei]+'"'+(S.auditLogEntityType===_etypes[_ei]?' selected':'')+'>'+_etlabels[_ei]+'</option>';}
-    h+='</select>';
-    // Action type filter
-    h+='<select class="fs" style="width:auto;font-size:13px;padding:6px 10px" onchange="S.auditLogAction=this.value;S.auditLogData=null;render()">';
-    var _actypes=["","create","edit","delete","cancel","trial_fee_version_create","activate","convert"];
-    var _aclabels=["Əməliyyat tipi","create","edit","delete","ləğv (cancel)","Sınaq trener haqqı — yeni versiya","Abunəlik aktivləşməsi","Lead — müştəriyə bağlama"];
-    for(var _aci=0;_aci<_actypes.length;_aci++){h+='<option value="'+_actypes[_aci]+'"'+(S.auditLogAction===_actypes[_aci]?' selected':'')+'>'+_aclabels[_aci]+'</option>';}
-    h+='</select>';
-    // User/operator filter — datalist from appUsersData + loaded audit rows
-    var _auditUserOpts=[];var _auditUserSet={};
-    if(S.appUsersData){for(var _aui=0;_aui<S.appUsersData.length;_aui++){var _au=S.appUsersData[_aui];if(_au.username&&!_auditUserSet[_au.username]){_auditUserSet[_au.username]=1;_auditUserOpts.push(_au.username);}}}
-    if(S.auditLogData&&S.auditLogData.rows){for(var _alui=0;_alui<S.auditLogData.rows.length;_alui++){var _alur=S.auditLogData.rows[_alui];var _alun=_alur.username||(_alur.actor&&_alur.actor!=='Unknown'?_alur.actor:'');if(_alun&&_alun!=='Unknown'&&!_auditUserSet[_alun]){_auditUserSet[_alun]=1;_auditUserOpts.push(_alun);}}}
-    h+='<datalist id="al-user-list">';
-    for(var _aui2=0;_aui2<_auditUserOpts.length;_aui2++){h+='<option value="'+escHtml(_auditUserOpts[_aui2])+'"></option>';}
-    h+='</datalist>';
-    h+='<div style="position:relative;display:inline-flex;align-items:center">';
-    h+='<input list="al-user-list" id="al-user-input" class="fi" placeholder="👤 İstifadəçi" '
-      +'style="width:130px;font-size:13px;padding:6px 28px 6px 10px'+(S.auditLogUser?';border-color:#1D9E75':'')+'" '
-      +'value="'+escHtml(S.auditLogUser||'')+'" '
-      +'onchange="S.auditLogUser=this.value.trim();S.auditLogData=null;render();loadAuditLog()">';
-    if(S.auditLogUser){
-      h+='<button style="position:absolute;right:4px;background:none;border:none;cursor:pointer;font-size:12px;color:#aaa;padding:2px 4px;line-height:1" '
-        +'onclick="S.auditLogUser=\'\';S.auditLogData=null;render();loadAuditLog()" title="İstifadəçi filtrini sıfırla">✕</button>';
-    }
-    h+='</div>';
-    if(S.auditLogDate||S.auditLogEntityType||S.auditLogAction||S.auditLogUser){
-      h+='<button class="btn btn-gray btn-sm" onclick="S.auditLogDate=null;S.auditLogEntityType=\'\';S.auditLogAction=\'\';S.auditLogUser=\'\';S.auditLogData=null;render();loadAuditLog()">✕ Sıfırla</button>';
-    }
-    h+='<button class="btn btn-gray btn-sm" onclick="loadAuditLog()" style="margin-left:auto">🔄 Yenilə</button>';
-    h+='<button class="btn btn-gray btn-sm" onclick="exportAuditLogCSV()">⬇️ CSV</button>';
-    h+='</div>';
-    if(S.auditLogLoading){
-      h+='<div class="empty"><span class="spin"></span> Yüklənir...</div>';
-    }else if(!S.auditLogData){
-      h+='<div style="font-size:13px;color:#aaa">Yükləmək üçün "Yenilə" düyməsini basın.</div>';
-    }else if(S.auditLogData.error){
-      h+='<div class="al al-y">⚠ Audit log cədvəli hələ yaradılmayıb və ya əlçatmazdır. Cədvəli Supabase-də yaradın.</div>';
-    }else if(!S.auditLogData.rows||!S.auditLogData.rows.length){
-      h+='<div class="al al-g">'+(S.auditLogData.date?fmt(S.auditLogData.date)+' tarixinə aid':'Hələ heç')+' qeyd yoxdur.</div>';
-    }else{
-      var _alLabel=S.auditLogData.date
-        ?'Tarix: '+fmt(S.auditLogData.date)+' — göstərilən qeyd sayı: '+S.auditLogData.rows.length
-        :'Son '+S.auditLogData.rows.length+' qeyd';
-      h+='<div style="font-size:12px;color:#666;margin-bottom:8px">'+_alLabel+'</div>';
-      h+='<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:12px">';
-      h+='<tr style="background:#f8f8f8"><th style="text-align:left;padding:6px 8px;border-bottom:1px solid #eee">Bakı vaxtı</th>';
-      h+='<th style="text-align:left;padding:6px 8px;border-bottom:1px solid #eee">Tip</th>';
-      h+='<th style="text-align:left;padding:6px 8px;border-bottom:1px solid #eee">Əməliyyat</th>';
-      h+='<th style="text-align:left;padding:6px 8px;border-bottom:1px solid #eee">Açıqlama</th></tr>';
-      for(var ali=0;ali<S.auditLogData.rows.length;ali++){
-        var alr=S.auditLogData.rows[ali];
-        var alDate=formatBakuDateTime(alr.created_at);
-        var alTypeColor={'subscription':'#1565C0','attendance':'#C62828','transaction':'#1D9E75'}[alr.entity_type]||'#555';
-        var alDiff=renderAuditDiff(alr.old_value,alr.new_value,alr.entity_type,alr.action);
-        var alActorHtml='';
-        if(alr.actor&&alr.actor!=='Unknown'){
-          alActorHtml='<div style="font-size:10px;color:#aaa;margin-top:3px">👤 '+escHtml(alr.actor)+'</div>';
-        } else if(alr.username&&alr.username!=='Unknown'){
-          alActorHtml='<div style="font-size:10px;color:#aaa;margin-top:3px">👤 '+escHtml(alr.username)+'</div>';
-        }
-        h+='<tr style="border-bottom:1px solid #f5f5f5">';
-        h+='<td style="padding:5px 8px;color:#888;white-space:nowrap">'+alDate+'</td>';
-        h+='<td style="padding:5px 8px"><span style="color:'+alTypeColor+';font-weight:600">'+(alr.entity_type||'?')+'</span></td>';
-        h+='<td style="padding:5px 8px"><span style="background:#f0f0f0;padding:2px 6px;border-radius:4px;font-size:11px">'+(alr.action||'?')+'</span></td>';
-        h+='<td style="padding:5px 8px;color:#444">'+(alr.summary||'—')+(alDiff?'<div style="margin-top:4px">'+alDiff+'</div>':'')+alActorHtml+'</td>';
-        h+='</tr>';
-      }
-      h+='</table></div>';
-    }
-    h+='</div>';
+    h+='<div style="padding:12px 16px">'+rAuditLog()+'</div>';
   }
   h+='</div>';
 
@@ -8332,10 +8318,13 @@ async function saveStaffMember(editId){
       var activeCb=document.getElementById('sm-active');
       var isActive=activeCb?activeCb.checked:true;
       await dbPatch('staff_members','id=eq.'+encodeURIComponent(editId),{full_name:name,role:role,linked_instructor_id:instId,note:note,is_active:isActive});
+      var smOld=(S.staffData||[]).find(function(m){return m.id===editId;})||null;
+      logAudit('staff_member',editId,'edit','İşçi redaktəsi — '+name,smOld?auditPick(smOld,['full_name','role','linked_instructor_id','is_active']):null,{full_name:name,role:role,linked_instructor_id:instId,is_active:isActive});
       S.editStaffId=null;
     } else {
       var newId='SM'+Date.now();
       await dbPost('staff_members',{id:newId,full_name:name,role:role,linked_instructor_id:instId,note:note,is_active:true});
+      logAudit('staff_member',newId,'create','İşçi əlavə edildi — '+name,null,{full_name:name,role:role,linked_instructor_id:instId,is_active:true});
       S.showAddStaff=false;
     }
     S.staffData=null; // invalidate cache
@@ -8349,6 +8338,8 @@ async function toggleStaffMember(id,newActive){
   S.saving=true;render();
   try{
     await dbPatch('staff_members','id=eq.'+encodeURIComponent(id),{is_active:newActive});
+    var smT=(S.staffData||[]).find(function(m){return m.id===id;})||null;
+    logAudit('staff_member',id,'edit','İşçi '+(newActive?'aktiv':'deaktiv')+' edildi — '+(smT?smT.full_name:id),{is_active:!newActive},{is_active:newActive});
     if(S.staffData)for(var i=0;i<S.staffData.length;i++){if(S.staffData[i].id===id){S.staffData[i].is_active=newActive;break;}}
   }catch(e){alert('Xeta: '+e.message);}
   S.saving=false;render();
@@ -8513,6 +8504,7 @@ async function deleteExistingImports(){
   try{
     var r=await fetch(BASE+'/transactions?id=like.IMP*',{method:'DELETE',headers:Object.assign({},H,{'Prefer':'return=minimal'})});
     if(!r.ok)throw new Error(await r.text());
+    logAudit('transaction','IMP','delete','Bütün IMP qeydləri toplu silindi — '+S.kassaImport.existingCount+' sətir',{row_count:S.kassaImport.existingCount,source_flow:'deleteExistingImports'},null);
     S.kassaImport.existingCount=0;
     S.kassaImport.completed=false;
     S.kassaImport.completedCount=0;
@@ -8560,6 +8552,8 @@ async function runKassaImport(){
     await new Promise(function(res){setTimeout(res,30);});
   }
 
+  logAudit('transaction','IMP','import','Kassa Excel import — '+successCount+' / '+rows.length+' sətir',null,
+    {row_count:successCount,total_rows:rows.length,failed_rows:S.kassaImport.importErrors.length,source_flow:'runKassaImport'});
   S.kassaImport.importing=false;
   S.kassaImport.completed=true;
   S.kassaImport.completedCount=successCount;
@@ -8577,6 +8571,8 @@ async function saveInstPct(id){
   var pct=parseFloat(inp.value)||30;
   try{
     await dbPatch('instructors','id=eq.'+id,{commission_pct:pct});
+    var ic=(D._allInstructors||D.instructors).find(function(x){return x.id===id;})||null;
+    logAudit('instructor',id,'edit','Təlimatçı komissiya faizi — '+(ic?ic.full_name:id)+' → '+pct+'%',{commission_pct:ic?ic.commission_pct:null},{commission_pct:pct});
     var all=D._allInstructors||D.instructors;
     for(var i=0;i<all.length;i++){if(all[i].id===id){all[i].commission_pct=pct;break;}}
     D._allInstructors=all;
@@ -8624,6 +8620,7 @@ async function submitAddProg(){
     },getActorMeta());
     await dbPost('program_versions',pv);
     D.programs.push(prog);
+    logAudit('program',id,'create','Proqram yaradıldı — '+id+' — '+name,null,auditPick(prog,['name','list_price','sessions_total','duration_days','is_partner','is_active']));
     D.programs.sort(function(a,b){return (a.sort_order||99)-(b.sort_order||99);});
     D.programVersions=null;await ensureProgramVersions(true);
     S.showAddProg=false;
@@ -8707,6 +8704,8 @@ async function deleteProg(id){
   try{
     var r=await fetch(BASE+'/programs?id=eq.'+id,{method:'DELETE',headers:Object.assign({},H,{'Prefer':'return=minimal'})});
     if(!r.ok)throw new Error(await r.text());
+    var pd=getProgramById(id);
+    logAudit('program',id,'delete','Proqram silindi — '+id+(pd?' — '+pd.name:''),pd?auditPick(pd,['name','list_price','sessions_total','duration_days','is_partner','is_active']):{id:id},null);
     D.programs=D.programs.filter(function(p){return p.id!==id;});
   }catch(e){alert('Xeta: '+e.message);}
   S.saving=false;render();
@@ -8714,6 +8713,7 @@ async function deleteProg(id){
 async function toggleProg(id,val){
   try{
     await dbPatch('programs','id=eq.'+id,{is_active:val});
+    logAudit('program',id,'edit','Proqram '+(val?'aktiv':'deaktiv')+' edildi — '+id,{is_active:!val},{is_active:val});
     for(var i=0;i<D.programs.length;i++){if(D.programs[i].id===id){D.programs[i].is_active=val;break;}}
     render();
   }catch(e){alert('Xeta: '+e.message);}
@@ -8721,6 +8721,8 @@ async function toggleProg(id,val){
 async function toggleInst(id,val){
   try{
     await dbPatch('instructors','id=eq.'+id,{is_active:val});
+    var it=(D._allInstructors||D.instructors).find(function(x){return x.id===id;})||null;
+    logAudit('instructor',id,'edit','Təlimatçı '+(val?'aktiv':'deaktiv')+' edildi — '+(it?it.full_name:id),{is_active:!val},{is_active:val});
     var all=D._allInstructors||D.instructors;
     for(var i=0;i<all.length;i++){if(all[i].id===id){all[i].is_active=val;break;}}
     D._allInstructors=all;
@@ -9398,6 +9400,8 @@ async function editFreeze(subId){
     await patchSubscriptionDates(sub,patch);
     subscriptionUpdated=true;
     updateSubscriptionLocal(subId,patch);
+    logFreezeAudit(action==='1'?'cancel':'edit',action==='1'?'Dondurma ləğv edildi':'Dondurma tarixi dəyişdi',sub,
+      auditPick(sub,['end_date','freeze_end']),{end_date:patch.end_date,freeze_end:patch.freeze_end,source_flow:'editFreeze'});
     invalidateDataIntegrityResults('Dondurma tarixi dəyişdi');
     if(action==='2')await dbPatch('freezes','subscription_id=eq.'+encodeURIComponent(subId),{freeze_end:patch.freeze_end});
   }catch(e){alert((subscriptionUpdated?'Abunəlik yeniləndi. Dondurma tarixçəsini yoxlayın. ':'Xəta: ')+e.message);}
@@ -10050,6 +10054,7 @@ async function submitZClose(expKassa,expBank,expPush30,expFit1){
       note:finalNote
     };
     await dbPost('daily_closes',rec);
+    logAudit('daily_close',rec.id,'create','Gün bağlanışı — '+rec.date,null,auditPick(rec,['date','expected_kassa','expected_bank','actual_kassa','actual_bank','diff_kassa','diff_bank']));
     if(!S.zCloseHistory||S.zCloseHistory==='no_table')S.zCloseHistory=[];
     S.zCloseHistory.unshift(rec);
     S.zCloseHistory.sort(function(a,b){return b.date>a.date?1:-1;});
@@ -10062,7 +10067,10 @@ async function deleteZClose(id){
   if(!confirm('Bu bağlamanı ləğv etmək istədiyinizdən əminsinizmi?'))return;
   S.saving=true;render();
   try{
-    await fetch(BASE+'/daily_closes?id=eq.'+id,{method:'DELETE',headers:Object.assign({},H,{'Prefer':'return=minimal'})});
+    var zr=await fetch(BASE+'/daily_closes?id=eq.'+id,{method:'DELETE',headers:Object.assign({},H,{'Prefer':'return=minimal'})});
+    if(!zr.ok)throw new Error(await zr.text());
+    var zOld=(Array.isArray(S.zCloseHistory)&&S.zCloseHistory.find(function(r){return r.id===id;}))||null;
+    logAudit('daily_close',id,'delete','Gün bağlanışı ləğv edildi — '+(zOld?zOld.date:id),zOld?auditPick(zOld,['date','expected_kassa','expected_bank','actual_kassa','actual_bank','diff_kassa','diff_bank']):{id:id},null);
     if(S.zCloseHistory)S.zCloseHistory=S.zCloseHistory.filter(function(r){return r.id!==id;});
   }catch(e){alert('Xeta: '+e.message);}
   S.saving=false;render();
@@ -10217,6 +10225,35 @@ function updateCatPickerOpts(id,cats){
   if(hid)hid.value='';
 }
 
+// audit-coverage-v1: snapshot helpers. Free text and lead contact data are never copied into audit_logs.
+function auditPick(obj,keys){
+  var out={};
+  for(var i=0;i<keys.length;i++){var v=obj?obj[keys[i]]:null;out[keys[i]]=v===undefined?null:v;}
+  return out;
+}
+function auditChangedKeys(before,after,keys){
+  function norm(v){return v===null||v===undefined||v===false?'':String(v);}
+  return keys.filter(function(k){
+    var x=norm(before&&before[k]),y=norm(after&&after[k]);
+    return k==='amount'?Number(x)!==Number(y):x!==y;
+  });
+}
+var TXN_AUDIT_KEYS=['type','category','date','amount','account_id','description','status','staff_member_name','staff_role','subscription_id','customer_id'];
+var LEAD_AUDIT_KEYS=['status','source','follow_up_date','assigned_to','interested_program','preferred_time','lost_reason','consent_given'];
+var LEAD_PRIVATE_KEYS=['name','phone','instagram_username','contact_note','notes','goal'];
+function logLeadEdit(lead,body,flow){
+  var changed=LEAD_AUDIT_KEYS.filter(function(k){return k in body&&auditChangedKeys(lead,body,[k]).length;});
+  var hidden=LEAD_PRIVATE_KEYS.filter(function(k){return k in body&&auditChangedKeys(lead,body,[k]).length;});
+  if(!changed.length&&!hidden.length)return;
+  var after=auditPick(body,changed);after.changed_private_fields=hidden;after.source_flow=flow;
+  logAudit('lead',lead.id,'edit','Lead yeniləndi — '+(body.name||lead.name||lead.id),auditPick(lead,changed),after);
+}
+function logFreezeAudit(action,label,sub,before,after){
+  var cust=null;for(var i=0;i<(D.customers||[]).length;i++){if(D.customers[i].id===sub.customer_id){cust=D.customers[i];break;}}
+  logAudit('freeze',sub.id,action,label+' — '+(cust?cust.name:sub.customer_id)+' | '+(sub.program_name||''),
+    before,Object.assign({subscription_id:sub.id,customer_id:sub.customer_id},after));
+}
+
 // ==================== AUDIT LOG — daily-auditlog-v1 ====================
 // Fail-silent audit logger. Never blocks main operation.
 async function logAudit(entityType, entityId, action, summary, oldVal, newVal){
@@ -10254,73 +10291,325 @@ async function logAudit(entityType, entityId, action, summary, oldVal, newVal){
   }
 }
 
-async function loadAuditLog(){
-  S.auditLogLoading=true;S.auditLogData=null;render();
-  try{
-    var limit=S.auditLogLimit||50;
-    var params='order=created_at.desc&limit='+limit;
-    if(S.auditLogDate){
-      var dStart=S.auditLogDate+'T00:00:00+04:00';
-      var dEnd=addDays(S.auditLogDate,1)+'T00:00:00+04:00';
-      params+='&created_at=gte.'+encodeURIComponent(dStart)+'&created_at=lt.'+encodeURIComponent(dEnd);
-    }
-    if(S.auditLogEntityType)params+='&entity_type=eq.'+encodeURIComponent(S.auditLogEntityType);
-    if(S.auditLogAction)params+='&action=eq.'+encodeURIComponent(S.auditLogAction);
-    if(S.auditLogUser)params+='&username=eq.'+encodeURIComponent(S.auditLogUser);
-    var rows=await dbGet('audit_logs',params);
-    S.auditLogData={rows:rows||[],date:S.auditLogDate,limit:limit};
-  }catch(e){
-    S.auditLogData={error:e.message};
-    console.warn('[audit] loadAuditLog error:', e.message);
-  }
-  S.auditLogLoading=false;render();
+// ==================== AUDIT LOG — audit-log-ux-v1 ====================
+var AUD_PAGE=50;
+var AUD_SECTIONS=[
+  ['subscription','Abunəlik','🎫',['subscription']],['attendance','Davamiyyət','✅',['attendance']],
+  ['transaction','Kassa əməliyyatı','💰',['transaction']],['daily_close','Gün bağlanışı','🔒',['daily_close']],
+  ['freeze','Dondurma','❄️',['freeze']],['customer','Müştəri','👤',['customer']],
+  ['booking','Bron','📅',['booking']],['waitlist','Gözləmə siyahısı','⏳',['waitlist']],
+  ['lead','Lead','📞',['lead']],['program','Proqram','📋',['program']],
+  ['instructor','Təlimatçı','🧘',['instructor']],['staff_member','İşçi','🪪',['staff_member']],
+  ['app_user','İstifadəçi hesabı','🔑',['app_user']]
+];
+var AUD_ACTIONS={
+  create:'Əlavə edildi',edit:'Dəyişdirildi',update:'Dəyişdirildi',delete:'Silindi',cancel:'Ləğv edildi',
+  activate:'Aktivləşdi',convert:'Müştəriyə çevrildi',post:'İcra edildi','import':'Import edildi',
+  delete_request:'Silmə sorğusu',delete_blocked:'Silinmə bloklandı',deactivate:'Deaktiv edildi',pin_change:'PIN dəyişdi',
+  trial_scheduled:'Sınaq planlandı',trial_done:'Sınaq keçirildi',trial_done_reverted:'Sınaq geri alındı',
+  trial_slot_cancelled:'Sınaq slotu silindi',trial_fee_version_create:'Sınaq haqqı təyin edildi',
+  commission_rule_create:'Komissiya qaydası yaradıldı',commission_rule_edit:'Komissiya qaydası dəyişdi',
+  commission_rule_deactivate:'Komissiya qaydası deaktiv edildi'
+};
+var AUD_ACTION_GROUPS=[
+  ['create','Əlavə etmə',['create','import','commission_rule_create','trial_fee_version_create']],
+  ['edit','Dəyişdirmə',['edit','update','activate','convert','post','pin_change','commission_rule_edit','trial_scheduled','trial_done']],
+  ['delete','Silmə və ləğv',['delete','cancel','delete_request','delete_blocked','deactivate','trial_slot_cancelled','trial_done_reverted','commission_rule_deactivate']]
+];
+var AUD_PERIODS=[['all','Hamısı'],['today','Bu gün'],['yesterday','Dünən'],['week','Son 7 gün'],['month','Bu ay'],['range','Tarix aralığı']];
+function audDefaults(){
+  return {period:'all',from:'',to:'',cust:'',custQ:'',user:'',section:'',action:'',min:'',max:'',q:'',hideNoUser:false,
+    money:false,open:false,rows:null,total:null,loading:false,error:'',seq:0,users:null,timer:null};
 }
-
-function exportAuditLogCSV(){
-  if(!S.auditLogData||!S.auditLogData.rows||!S.auditLogData.rows.length){
-    alert('Export üçün audit nəticəsi yoxdur.');
-    return;
+function audState(){if(!S.al)S.al=audDefaults();return S.al;}
+function audToday(){return new Date(Date.now()+4*3600000).toISOString().slice(0,10);}
+function audCustomerName(id){
+  var list=D.customers||[];
+  for(var i=0;i<list.length;i++){if(list[i].id===id)return list[i].name;}
+  return '';
+}
+function audRange(a){
+  var t=audToday();
+  if(a.period==='today')return[t,t];
+  if(a.period==='yesterday'){var y=addDays(t,-1);return[y,y];}
+  if(a.period==='week')return[addDays(t,-6),t];
+  if(a.period==='month')return[t.slice(0,8)+'01',t];
+  if(a.period==='range')return[a.from,a.to];
+  return['',''];
+}
+function audNumber(v){
+  var s=String(v||'').trim().replace(',','.');
+  if(s==='')return null;
+  var n=Number(s);
+  return isFinite(n)&&n>=0?n:null;
+}
+// PostgREST query for the current filters (without limit/offset). subIds = the chosen customer's subscriptions.
+function audQuery(a,subIds){
+  var params=['order=created_at.desc,id.desc'],ands=[];
+  var r=audRange(a);
+  if(r[0])params.push('created_at=gte.'+encodeURIComponent(r[0]+'T00:00:00+04:00'));
+  if(r[1])params.push('created_at=lt.'+encodeURIComponent(addDays(r[1],1)+'T00:00:00+04:00'));
+  if(a.user)params.push('username=eq.'+encodeURIComponent(a.user));
+  if(a.hideNoUser)params.push('user_id=not.is.null');
+  var section=AUD_SECTIONS.filter(function(x){return x[0]===a.section;})[0];
+  if(section)params.push('entity_type=in.('+section[3].join(',')+')');
+  else if(a.money)params.push('entity_type=in.(transaction,daily_close)');
+  var group=AUD_ACTION_GROUPS.filter(function(x){return x[0]===a.action;})[0];
+  if(group)params.push('action=in.('+group[2].join(',')+')');
+  if(a.q.trim())params.push('summary=ilike.'+encodeURIComponent('*'+a.q.trim().replace(/[*%]/g,'')+'*'));
+  if(a.cust&&/^[A-Za-z0-9_-]+$/.test(a.cust)){
+    var or=['new_value->>customer_id.eq.'+a.cust,'old_value->>customer_id.eq.'+a.cust,
+      'new_value->>temp_customer_id.eq.'+a.cust,'old_value->>temp_customer_id.eq.'+a.cust,
+      'and(entity_type.eq.customer,entity_id.eq.'+a.cust+')'];
+    var ids=(subIds||[]).filter(function(x){return /^[A-Za-z0-9_-]+$/.test(x);});
+    if(ids.length)or.push('entity_id.in.('+ids.join(',')+')');
+    ands.push('or('+or.join(',')+')');
   }
-  var rows=S.auditLogData.rows;
-  var cols=['created_at_baku','entity_type','entity_id','action','summary','old_value','new_value','user_id','username','actor_role','session_id','actor'];
-  var lines=[cols.join(',')];
-  for(var i=0;i<rows.length;i++){
-    var r=rows[i];
-    var safeStr=function(v){
+  var min=audNumber(a.min),max=audNumber(a.max);
+  if(min!==null||max!==null){
+    // Only the first box: exact amount. Only the second: up to it. Both: a range.
+    var lo=min!==null?min:0,hi=max!==null?max:min;
+    var parts=[];
+    ['amount','price_paid','price_due'].forEach(function(f){
+      ['new_value','old_value'].forEach(function(col){
+        parts.push(lo===hi?col+'->'+f+'.eq.'+lo:'and('+col+'->'+f+'.gte.'+lo+','+col+'->'+f+'.lte.'+hi+')');
+      });
+    });
+    ands.push('or('+parts.join(',')+')');
+  }
+  if(ands.length)params.push('and='+encodeURIComponent('('+ands.join(',')+')'));
+  return params.join('&');
+}
+async function audFetch(query,limit,offset,count){
+  var headers=count?Object.assign({},H,{'Prefer':'count=exact'}):H;
+  var r=await fetch(BASE+'/audit_logs?'+query+'&limit='+limit+'&offset='+offset,{headers:headers,cache:'no-store'});
+  if(!r.ok)throw new Error(await r.text());
+  var rows=await r.json();
+  if(!Array.isArray(rows))throw new Error('Audit qeydləri oxunmadı.');
+  var range=r.headers&&r.headers.get?r.headers.get('content-range'):'';
+  var total=range&&range.indexOf('/')>=0?parseInt(range.split('/')[1],10):NaN;
+  return{rows:rows,total:isNaN(total)?null:total};
+}
+async function audSubIds(custId){
+  if(!custId)return[];
+  var subs=await dbGet('subscriptions','customer_id=eq.'+encodeURIComponent(custId)+'&select=id');
+  return subs.map(function(x){return x.id;});
+}
+async function loadAuditLog(more){
+  var a=audState(),seq=++a.seq;
+  if(!more){a.rows=null;a.total=null;}
+  a.loading=true;a.error='';paintRegion('aud-results',rAuditResultsList());
+  try{
+    var query=audQuery(a,await audSubIds(a.cust));
+    var res=await audFetch(query,AUD_PAGE,more&&a.rows?a.rows.length:0,!more);
+    if(seq!==a.seq)return;
+    a.rows=more&&a.rows?a.rows.concat(res.rows):res.rows;
+    if(!more)a.total=res.total;
+  }catch(e){
+    if(seq!==a.seq)return;
+    a.error=e.message;console.warn('[audit] loadAuditLog error:',e.message);
+  }
+  a.loading=false;paintRegion('aud-results',rAuditResultsList());
+}
+async function audLoadUsers(){
+  var a=audState();
+  if(a.users)return;
+  a.users=[];
+  try{
+    var rows=await dbGet('app_users','select=username&order=username');
+    a.users=rows.map(function(x){return x.username;}).filter(Boolean);
+    var sel=document.getElementById('aud-user');
+    if(sel)sel.innerHTML=audUserOptions(a);
+  }catch(e){a.users=null;console.warn('[audit] users:',e.message);}
+}
+// Selects and buttons: re-render the filters, then reload.
+function audSet(key,value){
+  var a=audState();a[key]=value;
+  if(key==='section')a.money=false;
+  render();
+  if(!(key==='period'&&value==='range'&&!a.from&&!a.to))loadAuditLog();
+}
+// Typed fields: keep the input mounted, reload after a pause.
+function audType(key,value){
+  var a=audState();a[key]=value;
+  clearTimeout(a.timer);
+  a.timer=setTimeout(function(){loadAuditLog();},450);
+}
+function audCustomerSuggest(value){
+  var a=audState();a.custQ=value;
+  var q=norm(value.trim()),h='';
+  if(q.length>=2){
+    var list=D.customers||[],n=0;
+    for(var i=0;i<list.length&&n<8;i++){
+      var c=list[i];
+      if(norm(c.name).indexOf(q)<0&&(c.phone||'').indexOf(q)<0&&c.id.toLowerCase()!==q)continue;
+      h+='<button type="button" class="aud-sugg-item" onclick="audSet(\'cust\',\''+escHtml(c.id)+'\')"><b>'+escHtml(c.name)+'</b><span>'+escHtml(c.phone||c.id)+'</span></button>';
+      n++;
+    }
+    if(!h)h='<div class="aud-sugg-empty">Müştəri tapılmadı</div>';
+  }
+  paintRegion('aud-sugg',h);
+}
+function audReset(){var users=audState().users;S.al=audDefaults();S.al.users=users;render();loadAuditLog();}
+function audToggleDeleted(){var a=audState();audSet('action',a.action==='delete'?'':'delete');}
+function audToggleMoney(){var a=audState();a.money=!a.money;if(a.money)a.section='';render();loadAuditLog();}
+function audOpenCustomer(custId){
+  var users=audState().users;
+  S.al=audDefaults();S.al.users=users;S.al.cust=custId;
+  sv('admin');
+  if(!S.adminOpenSections)S.adminOpenSections={};
+  S.adminOpenSections.auditlog=true;
+  render();
+  loadAuditLog();
+  var el=document.getElementById('aud-root');
+  if(el&&el.scrollIntoView)el.scrollIntoView({block:'start'});
+}
+function audUserOptions(a){
+  var list=(a.users||[]).slice();
+  if(a.user&&list.indexOf(a.user)<0)list.push(a.user);
+  return '<option value="">Hamısı</option>'+list.map(function(u){
+    return '<option value="'+escHtml(u)+'"'+(a.user===u?' selected':'')+'>'+escHtml(u)+'</option>';
+  }).join('');
+}
+function rAuditLog(){
+  var a=audState();
+  if(!a.users)setTimeout(audLoadUsers,0);
+  function chip(on,label,click){return '<button type="button" class="aud-chip'+(on?' on':'')+'" aria-pressed="'+on+'" onclick="'+click+'">'+label+'</button>';}
+  function field(label,control){return '<label class="aud-field"><span>'+label+'</span>'+control+'</label>';}
+  var h='<div id="aud-root"><div id="aud-filters">';
+  h+='<div class="aud-chips" role="group" aria-label="Dövr">'+AUD_PERIODS.map(function(p){return chip(a.period===p[0],p[1],'audSet(\'period\',\''+p[0]+'\')');}).join('')+'</div>';
+  if(a.period==='range'){
+    h+='<div class="aud-grid">'+field('Başlanğıc','<input class="fi" type="date" id="aud-from" value="'+escHtml(a.from)+'" onchange="audSet(\'from\',this.value)">')
+      +field('Son','<input class="fi" type="date" id="aud-to" value="'+escHtml(a.to)+'" onchange="audSet(\'to\',this.value)">')+'</div>';
+  }
+  h+='<div class="aud-grid">';
+  if(a.cust){
+    h+='<div class="aud-field"><span>Müştəri</span><div class="aud-picked"><b>'+escHtml(audCustomerName(a.cust)||a.cust)+'</b>'
+      +'<button type="button" aria-label="Müştəri filtrini sil" onclick="audState().custQ=\'\';audSet(\'cust\',\'\')">×</button></div></div>';
+  }else{
+    h+='<div class="aud-field aud-cust"><span>Müştəri</span><input class="fi" id="aud-cust" type="search" autocomplete="off" placeholder="Ad və ya telefon" value="'+escHtml(a.custQ)+'" oninput="audCustomerSuggest(this.value)"><div id="aud-sugg" class="aud-sugg"></div></div>';
+  }
+  h+=field('Sözlə axtar','<input class="fi" id="aud-q" type="search" placeholder="Məs: Reformer" value="'+escHtml(a.q)+'" oninput="audType(\'q\',this.value)">');
+  h+='</div>';
+  var active=[a.min||a.max,a.user,a.section,a.action].filter(Boolean).length;
+  h+='<button type="button" class="aud-toggle" aria-expanded="'+a.open+'" onclick="audState().open=!audState().open;render()">⚙ Məbləğ, istifadəçi və digər filtrlər'+(active?' ('+active+')':'')+' '+(a.open?'▲':'▼')+'</button>';
+  h+='<div class="aud-grid aud-extra'+(a.open?' open':'')+'">';
+  h+='<div class="aud-field"><span>Məbləğ (₼)</span><div class="aud-amount">'
+    +'<input class="fi" id="aud-min" inputmode="decimal" aria-label="Məbləğ" placeholder="Dəqiq / min" value="'+escHtml(a.min)+'" oninput="audType(\'min\',this.value)">'
+    +'<input class="fi" id="aud-max" inputmode="decimal" aria-label="Məbləğ, yuxarı hədd" placeholder="Maks." value="'+escHtml(a.max)+'" oninput="audType(\'max\',this.value)"></div></div>';
+  h+=field('İstifadəçi','<select class="fs" id="aud-user" onchange="audSet(\'user\',this.value)">'+audUserOptions(a)+'</select>');
+  h+=field('Bölmə','<select class="fs" id="aud-section" onchange="audSet(\'section\',this.value)"><option value="">Hamısı</option>'
+    +AUD_SECTIONS.map(function(x){return '<option value="'+x[0]+'"'+(a.section===x[0]?' selected':'')+'>'+x[1]+'</option>';}).join('')+'</select>');
+  h+=field('Əməliyyat','<select class="fs" id="aud-action" onchange="audSet(\'action\',this.value)"><option value="">Hamısı</option>'
+    +AUD_ACTION_GROUPS.map(function(x){return '<option value="'+x[0]+'"'+(a.action===x[0]?' selected':'')+'>'+x[1]+'</option>';}).join('')+'</select>');
+  h+='</div>';
+  h+='<div class="aud-chips aud-tools">'
+    +chip(a.action==='delete','🗑 Silinənlər','audToggleDeleted()')
+    +chip(a.money,'💰 Pul əməliyyatları','audToggleMoney()')
+    +chip(a.hideNoUser,'🙈 İstifadəçisizləri gizlət','audSet(\'hideNoUser\',!audState().hideNoUser)')
+    +'<span class="aud-spacer"></span>'
+    +'<button type="button" class="btn btn-gray btn-sm" onclick="audReset()">✕ Sıfırla</button>'
+    +'<button type="button" class="btn btn-gray btn-sm" onclick="loadAuditLog()">↻ Yenilə</button>'
+    +'<button type="button" class="btn btn-gray btn-sm" onclick="exportAuditLogCSV()">⬇️ CSV</button>'
+    +'</div></div>';
+  return h+'<div id="aud-results" aria-live="polite">'+rAuditResultsList()+'</div></div>';
+}
+function audDecode(s){
+  return String(s).replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&#39;/g,"'").replace(/&amp;/g,'&');
+}
+// renderAuditDiff does not escape every value, so angle brackets are removed before it sees stored data.
+function audClean(v){
+  if(typeof v==='string')return v.replace(/</g,'‹').replace(/>/g,'›');
+  if(Array.isArray(v))return v.map(audClean);
+  if(v&&typeof v==='object'){var o={};Object.keys(v).forEach(function(k){o[k]=audClean(v[k]);});return o;}
+  return v;
+}
+function audRowInfo(row){
+  var n=row.new_value&&typeof row.new_value==='object'?row.new_value:{};
+  var o=row.old_value&&typeof row.old_value==='object'?row.old_value:{};
+  var cid=n.customer_id||o.customer_id||n.temp_customer_id||o.temp_customer_id||(row.entity_type==='customer'?row.entity_id:'');
+  if(!cid&&(row.entity_type==='subscription'||row.entity_type==='freeze')){
+    var sub=(D.subscriptions||[]).filter(function(x){return x.id===row.entity_id;})[0];
+    if(sub)cid=sub.customer_id;
+  }
+  var amount=n.amount!==undefined&&n.amount!==null?n.amount:o.amount;
+  var summary=audDecode(row.summary||'').replace(/\bC\d+\b/g,function(id){return audCustomerName(id)||id;});
+  var section=AUD_SECTIONS.filter(function(x){return x[3].indexOf(row.entity_type)>=0;})[0];
+  var tone=AUD_ACTION_GROUPS.filter(function(x){return x[2].indexOf(row.action)>=0;})[0];
+  var user=row.username&&row.username!=='Unknown'?row.username:(row.actor&&row.actor!=='Unknown'?row.actor:'');
+  return{customerId:cid||'',customer:cid?(audCustomerName(cid)||n.customer_name||o.customer_name||cid):(n.customer_name||o.customer_name||''),
+    amount:amount===undefined||amount===null||amount===''?'':amount,summary:summary,
+    section:section?section[1]:(row.entity_type||'?'),icon:section?section[2]:'•',
+    action:AUD_ACTIONS[row.action]||row.action||'?',tone:tone?tone[0]:'edit',user:user};
+}
+function audRowHtml(row){
+  var x=audRowInfo(row);
+  var diff=renderAuditDiff(audClean(row.old_value),audClean(row.new_value),row.entity_type,row.action);
+  var h='<article class="aud-row aud-'+x.tone+'"><div class="aud-icon" aria-hidden="true">'+x.icon+'</div><div class="aud-main">'
+    +'<div class="aud-head"><span class="aud-title">'+escHtml(x.section)+'</span><span class="aud-badge">'+escHtml(x.action)+'</span>'
+    +(x.amount!==''?'<span class="aud-money">'+escHtml(String(x.amount))+' ₼</span>':'')+'</div>';
+  if(x.customer){
+    h+=x.customerId?'<button type="button" class="aud-link" title="Bu müştərinin bütün tarixçəsi" onclick="audSet(\'cust\',\''+escHtml(x.customerId)+'\')">'+escHtml(x.customer)+'</button>'
+      :'<div class="aud-name">'+escHtml(x.customer)+'</div>';
+  }
+  h+='<div class="aud-summary">'+escHtml(x.summary||'—')+'</div>';
+  if(diff){
+    var open=x.tone==='edit';
+    h+='<details class="aud-details"'+(open?' open':'')+'><summary>Təfərrüat</summary>'+diff+'</details>';
+  }
+  h+='<div class="aud-meta"><span>🕘 '+escHtml(formatBakuDateTime(row.created_at).slice(-5))+'</span><span>👤 '+escHtml(x.user||'istifadəçi yoxdur')+'</span></div>';
+  return h+'</div></article>';
+}
+function rAuditResultsList(){
+  var a=audState();
+  if(a.error)return '<div class="al al-y">⚠ Audit qeydləri yüklənmədi. <button type="button" class="btn btn-gray btn-sm" onclick="loadAuditLog()">Yenidən cəhd et</button></div>';
+  if(!a.rows)return a.loading?'<div class="empty"><span class="spin"></span> Yüklənir...</div>':'<div class="empty">Dövr seçin və ya “Yenilə” basın.</div>';
+  if(!a.rows.length)return '<div class="empty">Bu filtrlərə uyğun qeyd tapılmadı.<br><button type="button" class="btn btn-gray btn-sm" style="margin-top:8px" onclick="audReset()">Filtrləri sıfırla</button></div>';
+  var total=a.total===null?a.rows.length:a.total;
+  var h='<div class="aud-count"><b>'+total+'</b> qeyd tapıldı'+(total>a.rows.length?', '+a.rows.length+' göstərilir':'')+'</div>';
+  var lastDay='';
+  for(var i=0;i<a.rows.length;i++){
+    var day=new Date(new Date(a.rows[i].created_at).getTime()+4*3600000).toISOString().slice(0,10);
+    if(day!==lastDay){
+      lastDay=day;
+      h+='<h3 class="aud-day">'+(day===audToday()?'Bu gün · ':day===addDays(audToday(),-1)?'Dünən · ':'')+fmt(day)+'</h3>';
+    }
+    h+=audRowHtml(a.rows[i]);
+  }
+  if(a.loading)h+='<div class="empty"><span class="spin"></span> Yüklənir...</div>';
+  else if(total>a.rows.length)h+='<button type="button" class="btn btn-gray aud-more" onclick="loadAuditLog(true)">Daha çox göstər</button>';
+  return h;
+}
+async function exportAuditLogCSV(){
+  var a=audState(),MAX=20000;
+  try{
+    var query=audQuery(a,await audSubIds(a.cust)),rows=[];
+    while(rows.length<MAX){
+      var res=await audFetch(query,1000,rows.length,false);
+      rows=rows.concat(res.rows);
+      if(res.rows.length<1000)break;
+    }
+    if(!rows.length){alert('Export üçün audit nəticəsi yoxdur.');return;}
+    if(rows.length>=MAX)alert('Fayla yalnız son '+MAX+' qeyd yazılacaq. Dövrü daraldın.');
+    var cell=function(v){
       if(v===null||v===undefined)return '';
       var s=typeof v==='object'?JSON.stringify(v):String(v);
+      if(typeof v==='string'&&/^[=+\-@\t\r]/.test(s))s="'"+s;
       return '"'+s.replace(/"/g,'""')+'"';
     };
-    var oldVal='';
-    var newVal='';
-    try{oldVal=r.old_value!==null&&r.old_value!==undefined?JSON.stringify(r.old_value):'';}catch(e){oldVal=String(r.old_value||'');}
-    try{newVal=r.new_value!==null&&r.new_value!==undefined?JSON.stringify(r.new_value):'';}catch(e){newVal=String(r.new_value||'');}
-    lines.push([
-      safeStr(formatBakuDateTime(r.created_at)),
-      safeStr(r.entity_type),
-      safeStr(r.entity_id),
-      safeStr(r.action),
-      safeStr(r.summary),
-      '"'+oldVal.replace(/"/g,'""')+'"',
-      '"'+newVal.replace(/"/g,'""')+'"',
-      safeStr(r.user_id),
-      safeStr(r.username),
-      safeStr(r.actor_role),
-      safeStr(r.session_id),
-      safeStr(r.actor)
-    ].join(','));
-  }
-  var csv='\uFEFF'+lines.join('\r\n');
-  var blob=new Blob([csv],{type:'text/csv;charset=utf-8;'});
-  var url=URL.createObjectURL(blob);
-  var a=document.createElement('a');
-  a.href=url;
-  a.download='erge_audit_log_'+td()+'.csv';
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+    var lines=[['Bakı vaxtı','Bölmə','Əməliyyat','Müştəri','Məbləğ','Açıqlama','İstifadəçi','Rol','Obyekt ID','Əvvəl','Sonra'].join(',')];
+    rows.forEach(function(r){
+      var x=audRowInfo(r);
+      lines.push([formatBakuDateTime(r.created_at),x.section,x.action,x.customer,x.amount,x.summary,x.user,r.actor_role,r.entity_id,r.old_value,r.new_value].map(cell).join(','));
+    });
+    var url=URL.createObjectURL(new Blob(['\uFEFF'+lines.join('\r\n')],{type:'text/csv;charset=utf-8;'}));
+    var link=document.createElement('a');
+    link.href=url;link.download='erge_audit_log_'+td()+'.csv';
+    document.body.appendChild(link);link.click();document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }catch(e){alert('CSV hazırlanmadı: '+e.message);}
 }
+
 
 // Create a 2% POS commission expense transaction
 async function createPosCommission(amount,date,desc){
@@ -10332,6 +10621,8 @@ async function createPosCommission(amount,date,desc){
   Object.assign(txn,getActorMeta());
   await dbPost('transactions',txn);
   if(S.kassaData)S.kassaData.txns.unshift(txn);
+  logAudit('transaction',txn.id,'create','POS komissiya — '+commAmt+' AZN | '+date,null,
+    Object.assign(auditPick(txn,['type','category','amount','account_id','date','description']),{base_amount:amount,source_flow:'createPosCommission'}));
 }
 
 function rModalAddTxn(){
@@ -10525,7 +10816,16 @@ async function submitEditTxn(){
   }
   S.saving=true;render();
   try{
+    // Audit "before": fresh row, cached row if the read fails.
+    var auditBefore=null;
+    try{auditBefore=(await dbGet('transactions','id=eq.'+txnId))[0]||null;}catch(e){console.warn('[audit] txn read:',e.message);}
+    if(!auditBefore&&S.kassaData)auditBefore=S.kassaData.txns.find(function(t){return t.id===txnId;})||null;
+    if(auditBefore)auditBefore=auditPick(auditBefore,TXN_AUDIT_KEYS);
     await dbPatch('transactions','id=eq.'+txnId,Object.assign({type:type,category:cat,date:date,amount:amount,account_id:acctId,description:desc,status:status,staff_member_id:etStaffSnap.staff_member_id,staff_member_name:etStaffSnap.staff_member_name,staff_role:etStaffSnap.staff_role},getUpdatedByMeta()));
+    var auditAfter=Object.assign({},auditBefore,{type:type,category:cat,date:date,amount:amount,account_id:acctId,description:desc,status:status,staff_member_name:etStaffSnap.staff_member_name,staff_role:etStaffSnap.staff_role});
+    if(!auditBefore||auditChangedKeys(auditBefore,auditAfter,TXN_AUDIT_KEYS).length){
+      logAudit('transaction',txnId,'edit','Əməliyyat redaktəsi — '+(desc||cat)+' | '+amount+' AZN | '+date,auditBefore,Object.assign(auditAfter,{source_flow:'submitEditTxn'}));
+    }
     if(S.kassaData)for(var i=0;i<S.kassaData.txns.length;i++){
       if(S.kassaData.txns[i].id===txnId){
         Object.assign(S.kassaData.txns[i],{type:type,category:cat,date:date,amount:amount,account_id:acctId,description:desc,status:status,staff_member_id:etStaffSnap.staff_member_id,staff_member_name:etStaffSnap.staff_member_name,staff_role:etStaffSnap.staff_role});
@@ -10545,6 +10845,9 @@ async function executePending(id){
   S.saving=true;render();
   try{
     await dbPatch('transactions','id=eq.'+id,{status:'posted'});
+    var ptx=(S.kassaData&&S.kassaData.txns.find(function(t){return t.id===id;}))||null;
+    logAudit('transaction',id,'post','Gözləyən əməliyyat icra edildi — '+(ptx?(ptx.description||ptx.category)+' | '+ptx.amount+' AZN':id),
+      {status:'pending'},Object.assign(ptx?auditPick(ptx,['type','category','date','amount','account_id','description']):{},{status:'posted',source_flow:'executePending'}));
     if(S.kassaData){
       for(var i=0;i<S.kassaData.txns.length;i++){
         if(S.kassaData.txns[i].id===id){
@@ -11816,6 +12119,7 @@ async function quickLeadStatus(leadId,newStatus){
     var body={status:newStatus};
     if(newStatus==='contacted')body.last_contact_at=new Date().toISOString();
     await trialConditionalPatch(leadId,'status=eq.'+encodeURIComponent(lead.status),body);
+    logLeadEdit(lead,body,'quickLeadStatus');
     var cached=getLead(leadId);if(cached)Object.assign(cached,body);
   }catch(e){alert('Xəta: '+e.message);}
   finally{S.saving=false;render();}
@@ -11832,6 +12136,7 @@ async function quickLeadLostConfirm(){
     if(lead.trial_booking_ex_id&&lead.status!=='trial_done')throw new Error('Əvvəl sınaq slotunu silin.');
     var body={status:'lost',lost_reason:reason};
     await trialConditionalPatch(leadId,'status=eq.'+encodeURIComponent(lead.status),body);
+    logLeadEdit(lead,body,'quickLeadLostConfirm');
     var cached=getLead(leadId);if(cached)Object.assign(cached,body);
     S.leadLostModal=null;
   }catch(e){alert('Xəta: '+e.message);}
@@ -11845,6 +12150,7 @@ async function quickLeadReschedule(leadId,days){
     var lead=assertLeadMutable(await trialFreshLead(leadId));
     var body={follow_up_date:addDays(td(),days)};
     await trialConditionalPatch(leadId,'status=eq.'+encodeURIComponent(lead.status),body);
+    logLeadEdit(lead,body,'quickLeadReschedule');
     var cached=getLead(leadId);if(cached)Object.assign(cached,body);
   }catch(e){alert('Xəta: '+e.message);}
   finally{S.saving=false;render();}
@@ -12102,6 +12408,7 @@ async function submitAddLead(){
     if(contactNote)body.contact_note=contactNote;
     if(consentEl&&consentEl.checked){body.consent_given=true;body.consent_date=new Date().toISOString();}
     await dbPost('leads',body);
+    logAudit('lead',body.id,'create','Lead yaradıldı — '+body.name,null,Object.assign(auditPick(body,LEAD_AUDIT_KEYS),{source_flow:'submitAddLead'}));
     S.showAddLead=false;
     leadsInvalidate();
     await fetchLeads();
@@ -12172,6 +12479,7 @@ async function submitLeadDetail(leadId){
     var guard='status=eq.'+encodeURIComponent(existingLead.status);
     if(Object.prototype.hasOwnProperty.call(body,'status'))guard+='&trial_booking_ex_id=is.null';
     await trialConditionalPatch(leadId,guard,body);
+    logLeadEdit(freshLead,body,'submitLeadDetail');
     // Update local S.leadsData
     var _leads=S.leadsData||[];
     for(var i=0;i<_leads.length;i++){if(_leads[i].id===leadId){Object.assign(_leads[i],body);break;}}
