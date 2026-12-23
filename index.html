@@ -20,6 +20,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;backgrou
 .btn:disabled{opacity:.4;cursor:not-allowed}
 .btn-g{background:#1D9E75;color:#fff}
 .btn-b{background:#3B7DD8;color:#fff}
+.btn-red{background:#C62828;color:#fff}
 .btn-gray{background:#f0f0f0;color:#444;border:1px solid #e0e0e0}
 .btn-sm{padding:5px 10px;font-size:12px}
 .sbar{position:relative;margin-bottom:12px}
@@ -8185,7 +8186,7 @@ function rAdminList(kind){
     h+=title(part[1],open.length);
     open.forEach(function(g){
       var key=dupKey(g);
-      h+=card(g,btn(key,'dup_dismiss','Dublikat deyil','btn-gray')+btn(key,'dup_confirm','Dublikatdır','btn-b'));
+      h+=card(g,btn(key,'dup_dismiss','Dublikat deyil','btn-red')+btn(key,'dup_confirm','Dublikatdır','btn-b'));
     });
   });
   [['dup_confirm','Birləşdirilməli (birləşdirmə hələ yoxdur)'],['dup_dismiss','Dublikat deyil kimi qeyd edilib']].forEach(function(part){
