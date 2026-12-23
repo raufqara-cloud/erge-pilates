@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>Erge Pilates — half-writes-v1</title>
+<title>Erge Pilates — admin-lists-v1</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#F4F6F4;color:#1a1a1a;min-height:100vh}
@@ -1782,7 +1782,7 @@ function render(){
     +'</div>';
   var _viewLabels={home:'Əsas səhifə',att:'Davamiyyət',cust:'Müştərilər',admin:'Admin',report:'Hesabat',kassa:'Kassa',leads:'CRM / Lead',bron:'Qrup Yerləri',clientRequests:'Müraciətlər'};
   var h='<a class="skip-link" href="#main-content">Əsas məzmuna keç</a><header class="topbar">'
-    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">half-writes-v1</small></div>'
+    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">admin-lists-v1</small></div>'
     +'<button id="app-menu-toggle" class="menu-toggle" aria-controls="app-nav" aria-expanded="'+!!S.uiNavOpen+'" onclick="uiToggleMenu()">'
     +'<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>'
     +'<span class="menu-view-label">'+escHtml(_viewLabels[S.view]||'Menyu')+'</span><span class="menu-caption">Menyu</span></button>'
@@ -8041,6 +8041,110 @@ function rAuditCheckBlock(checkKey,title,issues,renderRow){
   return h;
 }
 
+// ── Yoxlama siyahıları (admin-lists-v1): yalnız oxuma, heç nə dəyişmir ──
+function findOrphanBrons(bookings,subs,customers,today){
+  var names={},byCust={},out={};
+  customers.forEach(function(c){names[c.id]=c.name||c.id;});
+  subs.forEach(function(s){(byCust[s.customer_id]=byCust[s.customer_id]||[]).push(s);});
+  bookings.forEach(function(b){
+    if(b.type!=='permanent'||b.is_active===false||!b.customer_id||(b.valid_until&&b.valid_until<today))return;
+    var list=byCust[b.customer_id]||[];
+    var open=list.some(function(s){
+      if(s.is_active===false)return false;
+      if(s.status==='pending')return true;
+      if(!s.end_date||s.end_date<today)return false;
+      return s.is_partner||s.remaining===null||s.remaining===undefined||Number(s.remaining)>0;
+    });
+    if(open)return;
+    var row=out[b.customer_id];
+    if(!row){
+      var lastEnd='',unused=false;
+      list.forEach(function(s){
+        if(s.end_date>lastEnd)lastEnd=s.end_date;
+        if(s.is_active!==false&&s.end_date>=today&&!s.is_partner&&Number(s.remaining)<=0)unused=true;
+      });
+      row=out[b.customer_id]={id:b.customer_id,name:names[b.customer_id]||b.customer_id,lastEnd:lastEnd,slots:[],
+        reason:!list.length?'Abunəsi yoxdur':unused?'Dərs qalmayıb':'Abunə bitib'};
+    }
+    row.slots.push({day:Number(b.day_of_week),time:String(b.time_slot||'')});
+  });
+  return Object.keys(out).map(function(k){
+    var r=out[k];r.slots.sort(function(a,b){return a.day-b.day||a.time.localeCompare(b.time);});return r;
+  }).sort(function(a,b){return a.lastEnd.localeCompare(b.lastEnd)||a.name.localeCompare(b.name);});
+}
+// sure: eyni doğum tarixi + eyni telefon və ya ad. shared: yalnız eyni telefon (ailə ola bilər).
+function findDuplicateCustomers(rows){
+  var byPhone={},byName={},sure=[],shared=[],seen={};
+  rows.forEach(function(c){
+    var p=phoneKey(c.phone),n=normalizeCustomerNameKey(c.name);
+    if(p)(byPhone[p]=byPhone[p]||[]).push(c);
+    if(n&&c.birth_date)(byName[n+'~'+c.birth_date]=byName[n+'~'+c.birth_date]||[]).push(c);
+  });
+  function add(list,group){
+    var key=group.map(function(c){return c.id;}).sort().join(',');
+    if(group.length>1&&!seen[key]){seen[key]=true;list.push(group);}
+  }
+  Object.keys(byPhone).forEach(function(p){
+    var byBirth={};
+    byPhone[p].forEach(function(c){if(c.birth_date)(byBirth[c.birth_date]=byBirth[c.birth_date]||[]).push(c);});
+    Object.keys(byBirth).forEach(function(d){add(sure,byBirth[d]);});
+  });
+  Object.keys(byName).forEach(function(k){add(sure,byName[k]);});
+  Object.keys(byPhone).forEach(function(p){add(shared,byPhone[p]);});
+  return{sure:sure,shared:shared};
+}
+async function runAdminList(kind){
+  S.adminLists=S.adminLists||{};
+  if(S.adminLists[kind]&&S.adminLists[kind].loading)return;
+  S.adminLists[kind]={loading:true};render();
+  try{
+    var customers=await fetchCustomerIdentityRows();
+    var data;
+    if(kind==='brons'){
+      var res=await Promise.all([
+        dbGetAll('bookings','type=eq.permanent&is_active=eq.true&select=id,customer_id,type,is_active,day_of_week,time_slot,valid_until&order=id.asc',1000),
+        dbGetAll('subscriptions','select=id,customer_id,status,is_active,is_partner,end_date,remaining&order=id.asc',1000)]);
+      data=findOrphanBrons(res[0],res[1],customers,td());
+    }else data=findDuplicateCustomers(customers);
+    S.adminLists[kind]={data:data,at:formatBakuDateTime(new Date().toISOString())};
+  }catch(e){S.adminLists[kind]={error:e.message};}
+  render();
+}
+function openListCustomer(id){S.view='cust';selCust(id);}
+function listCustomerLink(id,name){
+  return '<button class="btn btn-gray btn-sm" onclick="openListCustomer(\''+escHtml(id)+'\')">'+escHtml(name||id)+'</button> <span style="font-size:11px;color:#aaa">'+escHtml(id)+'</span>';
+}
+function rAdminList(kind){
+  var st=(S.adminLists||{})[kind]||{};
+  var h='<div style="font-size:12px;color:#555;margin-bottom:10px">'+(kind==='brons'
+    ?'Aktiv sabit bronu olan, amma açıq abunəsi olmayan müştərilər. Yalnız siyahıdır, heç nə silinmir.'
+    :'Eyni telefonu və ya eyni ad və doğum tarixini daşıyan kartlar. Yalnız siyahıdır, heç nə birləşdirilmir.')+'</div>';
+  h+='<button class="btn btn-b btn-sm" onclick="runAdminList(\''+kind+'\')" '+(st.loading?'disabled':'')+'>'+(st.loading?'<span class="spin"></span> Yüklənir...':'🔍 Siyahını hazırla')+'</button>';
+  if(st.error)return h+'<div style="color:#C62828;font-size:12px;margin-top:8px">Xəta: '+escHtml(st.error)+'</div>';
+  if(!st.data)return h;
+  h+='<div style="font-size:11px;color:#aaa;margin:8px 0">Yoxlanıb: '+escHtml(st.at)+'</div>';
+  if(kind==='brons'){
+    if(!st.data.length)return h+'<div class="empty">Belə bron yoxdur</div>';
+    h+='<div style="font-weight:600;font-size:13px;margin-bottom:6px">'+st.data.length+' müştəri</div>';
+    st.data.forEach(function(r){
+      h+='<div class="attitem" style="flex-wrap:wrap;gap:6px"><div>'+listCustomerLink(r.id,r.name)
+        +'<div style="font-size:11px;color:#888;margin-top:3px">'+r.slots.map(function(x){return (DAYS_AZ[x.day-1]||x.day)+' '+escHtml(x.time);}).join(', ')+'</div></div>'
+        +'<div style="text-align:right"><span class="badge b-orange">'+r.reason+'</span>'+(r.lastEnd?'<div style="font-size:11px;color:#aaa">son bitmə '+fmt(r.lastEnd)+'</div>':'')+'</div></div>';
+    });
+    return h;
+  }
+  [['sure','Çox güman dublikat (eyni doğum tarixi + telefon və ya ad)'],['shared','Ortaq telefon (ailə ola bilər)']].forEach(function(part){
+    var groups=st.data[part[0]];
+    h+='<div style="font-weight:600;font-size:13px;margin:10px 0 6px">'+part[1]+': '+groups.length+'</div>';
+    groups.forEach(function(g){
+      h+='<div style="border:1px solid #eee;border-radius:8px;padding:8px 10px;margin-bottom:6px">'
+        +g.map(function(c){return '<div style="margin:3px 0">'+listCustomerLink(c.id,c.name)+' <span style="font-size:11px;color:#888">'+escHtml(c.phone||'')+(c.birth_date?' · '+fmt(c.birth_date):'')+'</span></div>';}).join('')
+        +'</div>';
+    });
+  });
+  return h;
+}
+
 function rAdmin(){
   var sec=S.adminOpenSections||{};
   var h='<div class="ph"><div class="pt">Admin Panel</div></div>';
@@ -8203,6 +8307,14 @@ function rAdmin(){
     h+='</div>';
   }
   h+='</div>';
+
+  // ── YOXLAMA SİYAHILARI (admin-lists-v1) ──
+  [['brons','📌','Sahibsiz sabit bronlar'],['dups','🧾','Dublikat müştəri kartları']].forEach(function(x){
+    h+='<div style="background:#fff;border:1px solid #eaeaea;border-radius:12px;margin-bottom:8px;overflow:hidden">';
+    h+=rAdminAccHdr(x[0],x[1],x[2],'Siyahı','b-gray');
+    if(sec[x[0]])h+='<div style="padding:12px 16px">'+rAdminList(x[0])+'</div>';
+    h+='</div>';
+  });
 
   // ── AUDİT LOG ──
   h+='<div style="background:#fff;border:1px solid #eaeaea;border-radius:12px;margin-bottom:8px">';
