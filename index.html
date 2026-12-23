@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>Erge Pilates — subscription-edit-guard-v2</title>
+<title>Erge Pilates — search-speed-v1</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#F4F6F4;color:#1a1a1a;min-height:100vh}
@@ -1698,7 +1698,7 @@ function render(){
     +'</div>';
   var _viewLabels={home:'Əsas səhifə',att:'Davamiyyət',cust:'Müştərilər',admin:'Admin',report:'Hesabat',kassa:'Kassa',leads:'CRM / Lead',bron:'Qrup Yerləri',clientRequests:'Müraciətlər'};
   var h='<a class="skip-link" href="#main-content">Əsas məzmuna keç</a><header class="topbar">'
-    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">subscription-edit-guard-v2</small></div>'
+    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">search-speed-v1</small></div>'
     +'<button id="app-menu-toggle" class="menu-toggle" aria-controls="app-nav" aria-expanded="'+!!S.uiNavOpen+'" onclick="uiToggleMenu()">'
     +'<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>'
     +'<span class="menu-view-label">'+escHtml(_viewLabels[S.view]||'Menyu')+'</span><span class="menu-caption">Menyu</span></button>'
@@ -1897,6 +1897,21 @@ function rAtt(){
   return h+'<div class="customer-search-results" id="att-search-results">'+ rAttResults()+'</div>';
 }
 
+// Müştəri siyahıları hissə-hissə çəkilir: bütün kartları hər hərfdə çəkmək desktopda axtarışı ilişdirirdi.
+var LIST_STEP=50;
+function listKey(){return S.view+'|'+S.custTab+'|'+S.search;}
+function listLimit(){return S.listMore&&S.listMore.key===listKey()?S.listMore.n:LIST_STEP;}
+function listMoreHtml(total){
+  var shown=listLimit();
+  if(total<=shown)return'';
+  return '<div class="empty" style="padding:14px">'+shown+' / '+total+' müştəri göstərilir<br><button class="btn btn-gray btn-sm" style="margin-top:8px" onclick="showMoreResults()">Daha '+Math.min(LIST_STEP,total-shown)+' göstər</button></div>';
+}
+function showMoreResults(){
+  S.listMore={key:listKey(),n:listLimit()+LIST_STEP};
+  if(S.view==='att')paintRegion('att-search-results',rAttResults());
+  else paintRegion('cust-search-results',rCustResults());
+}
+
 function rAttResults(){
   var q=norm(S.search);
   var list=[];
@@ -1908,7 +1923,7 @@ function rAttResults(){
   }
   var h='';
   if(!list.length)h+='<div class="empty">'+(S.search?'Tapilmadi':'Hələ mustəri yoxdur')+'</div>';
-  for(var i=0;i<list.length;i++){
+  for(var i=0,max=Math.min(list.length,listLimit());i<max;i++){
     var c=list[i];
     var sub=activeSub(c.id);var st=subStatus(sub);
     var bc=st.t==='ok'?'b-green':st.t==='warn'?'b-yellow':'b-red';
@@ -1934,7 +1949,7 @@ function rAttResults(){
     }
     h+='</div></div>';
   }
-  return h;
+  return h+listMoreHtml(list.length);
 }
 
 function rCusts(){
@@ -1961,7 +1976,7 @@ function rCustResults(){
   }
   var h='';
   if(!list.length)h+='<div class="empty">Tapilmadi</div>';
-  for(var i=0;i<list.length;i++){
+  for(var i=0,max=Math.min(list.length,listLimit());i<max;i++){
     var c=list[i];
     var sub=activeSub(c.id);var st=subStatus(sub);
     var bc=st.t==='ok'?'b-green':st.t==='warn'?'b-yellow':'b-red';
@@ -1981,7 +1996,7 @@ function rCustResults(){
       +partnerBadge
       +'<span class="badge '+bc+'">'+st.txt+'</span></div></div>';
   }
-  return h;
+  return h+listMoreHtml(list.length);
 }
 
 function rDetail(){
