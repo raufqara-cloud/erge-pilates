@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>Erge Pilates — search-speed-v1</title>
+<title>Erge Pilates — pos-commission-sync-v1</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#F4F6F4;color:#1a1a1a;min-height:100vh}
@@ -1383,7 +1383,7 @@ async function doAddSub(custId,progId,listPriceAtSale,discountAmount,discountNot
       logAudit('transaction',txn.id,'create',txn.description+' ('+txn.amount+' AZN)',null,{type:txn.type,category:txn.category,amount:txn.amount,account_id:txn.account_id});
       // 2% POS commission if Bank selected
       if(acctId===BANK_ACCT_ID){
-        await createPosCommission(paidNum,sd,(prog.name||progId)+' — '+((cust&&cust.name)||custId));
+        await createPosCommission(paidNum,sd,(prog.name||progId)+' — '+((cust&&cust.name)||custId),txn.id);
       }
       S.kassaData=null;
     }
@@ -1771,7 +1771,7 @@ function render(){
     +'</div>';
   var _viewLabels={home:'Əsas səhifə',att:'Davamiyyət',cust:'Müştərilər',admin:'Admin',report:'Hesabat',kassa:'Kassa',leads:'CRM / Lead',bron:'Qrup Yerləri',clientRequests:'Müraciətlər'};
   var h='<a class="skip-link" href="#main-content">Əsas məzmuna keç</a><header class="topbar">'
-    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">audit-log-v1</small></div>'
+    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">pos-commission-sync-v1</small></div>'
     +'<button id="app-menu-toggle" class="menu-toggle" aria-controls="app-nav" aria-expanded="'+!!S.uiNavOpen+'" onclick="uiToggleMenu()">'
     +'<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>'
     +'<span class="menu-view-label">'+escHtml(_viewLabels[S.view]||'Menyu')+'</span><span class="menu-caption">Menyu</span></button>'
@@ -6336,7 +6336,7 @@ async function confirmSlotSinglePay(custId){
       // Slot payment: Bank/POS hesabı (ACC003) seçilərsə 2% komissiya yaransın.
       // Partner alacaq hesabları və RTEST=0 bu qaydaya düşmür.
       if(!isPartner&&txn.account_id===BANK_ACCT_ID&&txn.amount>0){
-        await createPosCommission(txn.amount,txn.date,txn.description);
+        await createPosCommission(txn.amount,txn.date,txn.description,txn.id);
       }
     }
     // RTEST=0 isə kassa əməliyyatı yaradılmır
@@ -8892,7 +8892,7 @@ async function submitSingleAtt(){
         if(S.kassaData)S.kassaData.txns.unshift(stxn);
         // 2% POS commission — stxn.account_id Bank-dırsa (ACC003), non-partner
         if(stxn.account_id===BANK_ACCT_ID&&!prog.is_partner){
-          await createPosCommission(stxn.amount,stxn.date,desc);
+          await createPosCommission(stxn.amount,stxn.date,desc,stxn.id);
         }
         S.kassaData=null;
       }
@@ -10611,12 +10611,48 @@ async function exportAuditLogCSV(){
 }
 
 
+// ── POS komissiyası əsas ödənişlə birlikdə qalır (pos-commission-sync-v1) ──
+function posCommissionAmount(amount){return Math.round((parseFloat(amount)||0)*POS_COMMISSION_PCT)/100;}
+function posCommissionDesc(desc){return 'POS komissiya ('+POS_COMMISSION_PCT+'%) — '+desc;}
+function txnNeedsPosCommission(t){
+  return !!t&&t.type==='income'&&t.account_id===BANK_ACCT_ID&&t.status!=='pending'&&posCommissionAmount(t.amount)>0;
+}
+// Mövcud ödənişin komissiya sətri. Yeni sətirlərdə ID = ödəniş ID + 'C'.
+// Köhnə sətirlərdə: açıqlama, tarix və ödənişdən sonrakı 60 saniyə. Məbləğ yoxlanmır,
+// çünki bank faktiki faizi fərqli olanda komissiya əl ilə düzəldilir.
+// Oxuma xətası atılır: çağıran əməliyyatı dayandırır.
+async function findPosCommission(parent){
+  if(!parent||parent.type!=='income')return null;
+  var direct=await dbGet('transactions','id=eq.'+encodeURIComponent(parent.id+'C'));
+  if(direct&&direct[0]&&direct[0].category==='Bank komissiya')return direct[0];
+  var m=/^TX(\d+)$/.exec(parent.id||'');
+  if(!m)return null;
+  var rows=await dbGet('transactions','type=eq.expense&category=eq.'+encodeURIComponent('Bank komissiya')+'&account_id=eq.'+BANK_ACCT_ID+'&date=eq.'+parent.date);
+  var best=null,bestGap=60001;
+  (rows||[]).forEach(function(r){
+    var c=/^TX(\d+)C$/.exec(r.id||'');
+    if(!c)return;
+    var gap=Number(c[1])-Number(m[1]);
+    if(gap<0||gap>=bestGap)return;
+    if(r.description!==posCommissionDesc(parent.description))return;
+    best=r;bestGap=gap;
+  });
+  return best;
+}
+async function removePosCommission(comm,sourceFlow){
+  var r=await fetch(BASE+'/transactions?id=eq.'+encodeURIComponent(comm.id),{method:'DELETE',headers:Object.assign({},H,{'Prefer':'return=minimal'})});
+  if(!r.ok)throw new Error(await r.text());
+  logAudit('transaction',comm.id,'delete','POS komissiya silindi — '+comm.amount+' AZN | '+comm.date,
+    Object.assign(auditPick(comm,['type','category','amount','account_id','date','description']),{source_flow:sourceFlow}),null);
+  if(S.kassaData)S.kassaData.txns=S.kassaData.txns.filter(function(t){return t.id!==comm.id;});
+}
+
 // Create a 2% POS commission expense transaction
-async function createPosCommission(amount,date,desc){
-  var commAmt=Math.round(amount*POS_COMMISSION_PCT)/100;
+async function createPosCommission(amount,date,desc,parentId){
+  var commAmt=posCommissionAmount(amount);
   if(commAmt<=0)return;
-  var txn={id:'TX'+Date.now()+'C',date:date,type:'expense',category:'Bank komissiya',
-    description:'POS komissiya ('+POS_COMMISSION_PCT+'%) — '+desc,
+  var txn={id:parentId?parentId+'C':'TX'+Date.now()+'C',date:date,type:'expense',category:'Bank komissiya',
+    description:posCommissionDesc(desc),
     amount:commAmt,account_id:BANK_ACCT_ID,to_account_id:null,subscription_id:null,customer_id:null};
   Object.assign(txn,getActorMeta());
   await dbPost('transactions',txn);
@@ -10726,7 +10762,7 @@ async function submitAddTxn(){
     S.kassaData.txns.unshift(txn);
     // 2% POS commission only if posted + income to Bank
     if(!isPending&&type==='income'&&acctId===BANK_ACCT_ID){
-      await createPosCommission(amount,date,desc||cat);
+      await createPosCommission(amount,date,desc||cat,txn.id);
     }
     if(txn.subscription_id)await recalcSubscriptionPaid(txn.subscription_id);
     S.showAddTxn=false;
@@ -10735,12 +10771,20 @@ async function submitAddTxn(){
   S.saving=false;render();
 }
 
+// Redaktədə kateqoriya siyahısı növə görə; siyahıda olmayan cari dəyər (məs. 'Abunə borcu') də qalır.
+function editTxnCats(txn){
+  var cats=(txn.type==='transfer'?['Transfer']:txn.type==='expense'?EXPENSE_CATS:INCOME_CATS).slice();
+  var cur=txn.category;
+  if(cur&&cats.indexOf(cur)<0&&!/['"<>\\]/.test(cur))cats.unshift(cur);
+  return cats;
+}
+
 function rModalEditTxn(){
   var txn=null;
   if(S.kassaData)for(var i=0;i<S.kassaData.txns.length;i++){if(S.kassaData.txns[i].id===S.editTxnId){txn=S.kassaData.txns[i];break;}}
   if(!txn)return'';
-  // Lazy load staff members if payroll category (staff-payroll-link-v1)
-  if(isPayrollCategory(txn.category)&&!S.staffData&&!S.staffLoading)fetchStaffMembers();
+  // Kateqoriya redaktədə dəyişə bilər, ona görə işçi siyahısı əvvəlcədən yüklənir (staff-payroll-link-v1)
+  if(!S.staffData&&!S.staffLoading)fetchStaffMembers();
   var accounts=D.accounts||[];
   // Apply account picker policy based on transaction type
   var isTransferTxn=txn.type==='transfer';
@@ -10769,7 +10813,7 @@ function rModalEditTxn(){
     +'<input class="fi" value="'+escHtml(typeLabel)+'" readonly disabled style="background:#f5f5f5;color:#666;cursor:default">'
     +'<input type="hidden" id="et-type" value="'+escHtml(txn.type||'income')+'">'
     +'</div>'
-    +'<div class="fg"><label class="fl">Kateqoriya</label><input class="fi" id="et-cat" value="'+( txn.category||'')+'"></div>'
+    +'<div class="fg"><label class="fl">Kateqoriya</label>'+rCatPicker('et-cat',editTxnCats(txn),txn.category)+'</div>'
     +'<div class="fi-row">'
     +'<div class="fg"><label class="fl">Tarix</label><input class="fi" id="et-date" type="date" value="'+(txn.date||td())+'"></div>'
     +'<div class="fg"><label class="fl">Məbləğ (₼)</label><input class="fi" id="et-amount" type="number" value="'+(txn.amount||0)+'"></div>'
@@ -10818,13 +10862,56 @@ async function submitEditTxn(){
   try{
     // Audit "before": fresh row, cached row if the read fails.
     var auditBefore=null;
-    try{auditBefore=(await dbGet('transactions','id=eq.'+txnId))[0]||null;}catch(e){console.warn('[audit] txn read:',e.message);}
+    var fresh=null,freshError=null;
+    try{fresh=(await dbGet('transactions','id=eq.'+txnId))[0]||null;auditBefore=fresh;}catch(e){freshError=e;console.warn('[audit] txn read:',e.message);}
+    // POS komissiyası: ödənişi yazmazdan əvvəl nə ediləcəyini müəyyən et.
+    var next={id:txnId,type:type,category:cat,date:date,amount:amount,account_id:acctId,description:desc,status:status};
+    var comm=null,commAction=null;
+    if(type==='income'){
+      if(!fresh)throw new Error('Ödəniş bazadan oxunmadı, POS komissiyası yoxlanmadı. Yenidən cəhd edin.'+(freshError?' ('+freshError.message+')':''));
+      var moneyChanged=Number(fresh.amount)!==amount||fresh.date!==date||fresh.account_id!==acctId||(fresh.status==='pending')!==(status==='pending')||(fresh.description||'')!==desc;
+      if(moneyChanged){
+        comm=await findPosCommission(fresh);
+        if(comm){
+          if(!txnNeedsPosCommission(next)){
+            if(!confirm('Bu ödənişin POS komissiyası var ('+comm.amount+' AZN). Yeni hesab/statusda komissiya olmur, ona görə silinəcək. Davam edilsin?')){S.saving=false;render();return;}
+            commAction='delete';
+          }else commAction='update';
+        }else if(txnNeedsPosCommission(next)&&!txnNeedsPosCommission(fresh)&&cat!=='Push30'&&cat!=='1FIT'){
+          // Yeni yazılan bank ödənişində olduğu kimi avtomatik; fərqli olsa operator sonra əl ilə dəyişir.
+          commAction='create';
+        }
+      }
+    }
     if(!auditBefore&&S.kassaData)auditBefore=S.kassaData.txns.find(function(t){return t.id===txnId;})||null;
     if(auditBefore)auditBefore=auditPick(auditBefore,TXN_AUDIT_KEYS);
     await dbPatch('transactions','id=eq.'+txnId,Object.assign({type:type,category:cat,date:date,amount:amount,account_id:acctId,description:desc,status:status,staff_member_id:etStaffSnap.staff_member_id,staff_member_name:etStaffSnap.staff_member_name,staff_role:etStaffSnap.staff_role},getUpdatedByMeta()));
     var auditAfter=Object.assign({},auditBefore,{type:type,category:cat,date:date,amount:amount,account_id:acctId,description:desc,status:status,staff_member_name:etStaffSnap.staff_member_name,staff_role:etStaffSnap.staff_role});
     if(!auditBefore||auditChangedKeys(auditBefore,auditAfter,TXN_AUDIT_KEYS).length){
       logAudit('transaction',txnId,'edit','Əməliyyat redaktəsi — '+(desc||cat)+' | '+amount+' AZN | '+date,auditBefore,Object.assign(auditAfter,{source_flow:'submitEditTxn'}));
+    }
+    if(commAction){
+      try{
+        if(commAction==='delete')await removePosCommission(comm,'submitEditTxn');
+        else if(commAction==='create')await createPosCommission(amount,date,desc||cat,txnId);
+        else{
+          var keys=['amount','date','description'];
+          var was=auditPick(comm,keys);
+          // Komissiya məbləği yalnız ödəniş məbləği dəyişəndə yenilənir; əl ilə yazılan rəqəm soruşulmadan əvəz edilmir.
+          var newAmt=Number(was.amount);
+          if(Number(fresh.amount)!==amount){
+            var std=posCommissionAmount(amount);
+            if(Math.abs(newAmt-posCommissionAmount(fresh.amount))<0.001)newAmt=std;
+            else if(confirm('Bu ödənişin komissiyasını əl ilə '+newAmt+' AZN etmisiniz.\n\nOK — '+POS_COMMISSION_PCT+'% ilə əvəz et ('+std+' AZN)\nLəğv et — '+newAmt+' AZN qalsın'))newAmt=std;
+          }
+          var patch={amount:newAmt,date:date,description:posCommissionDesc(desc||cat)};
+          if(Number(was.amount)!==patch.amount||was.date!==patch.date||was.description!==patch.description){
+            await dbPatch('transactions','id=eq.'+encodeURIComponent(comm.id),Object.assign({},patch,getUpdatedByMeta()));
+            logAudit('transaction',comm.id,'edit','POS komissiya yeniləndi — '+patch.amount+' AZN | '+date,was,Object.assign({},patch,{source_flow:'submitEditTxn'}));
+            if(S.kassaData)S.kassaData.txns.forEach(function(t){if(t.id===comm.id)Object.assign(t,patch);});
+          }
+        }
+      }catch(e){alert('Ödəniş saxlanıldı, amma POS komissiyası yenilənmədi. Kassada əl ilə yoxlayın. ('+e.message+')');}
     }
     if(S.kassaData)for(var i=0;i<S.kassaData.txns.length;i++){
       if(S.kassaData.txns[i].id===txnId){
@@ -10846,6 +10933,12 @@ async function executePending(id){
   try{
     await dbPatch('transactions','id=eq.'+id,{status:'posted'});
     var ptx=(S.kassaData&&S.kassaData.txns.find(function(t){return t.id===id;}))||null;
+    try{
+      var row=(await dbGet('transactions','id=eq.'+id))[0]||null;
+      if(txnNeedsPosCommission(row)&&row.category!=='Push30'&&row.category!=='1FIT'&&!await findPosCommission(row)){
+        await createPosCommission(Number(row.amount),row.date,row.description||row.category,row.id);
+      }
+    }catch(e){alert('Ödəniş icra olundu, amma POS komissiyası yoxlanmadı. Kassada əl ilə yoxlayın. ('+e.message+')');}
     logAudit('transaction',id,'post','Gözləyən əməliyyat icra edildi — '+(ptx?(ptx.description||ptx.category)+' | '+ptx.amount+' AZN':id),
       {status:'pending'},Object.assign(ptx?auditPick(ptx,['type','category','date','amount','account_id','description']):{},{status:'posted',source_flow:'executePending'}));
     if(S.kassaData){
@@ -10867,11 +10960,21 @@ async function deleteTxn(id){
   var txnDate=null;
   var oldTxn=null;
   if(S.kassaData){for(var i=0;i<S.kassaData.txns.length;i++){if(S.kassaData.txns[i].id===id){oldTxn=S.kassaData.txns[i];subId=oldTxn.subscription_id||null;txnDate=oldTxn.date||null;break;}}}
+  // POS komissiyasını silmədən əvvəl tap; oxunmursa silmə.
+  var comm=null;
+  if(S.saving)return;
+  S.saving=true;
+  try{
+    var row=(await dbGet('transactions','id=eq.'+id))[0]||null;
+    comm=await findPosCommission(row);
+  }catch(e){S.saving=false;alert('POS komissiyası yoxlanmadı, əməliyyat silinmədi. Yenidən cəhd edin. ('+e.message+')');return;}
+  S.saving=false;
+  var commNote=comm?'\n\nBağlı POS komissiyası ('+comm.amount+' AZN) da silinəcək.':'';
   // Keçmiş tarix xəbərdarlığı
   if(txnDate&&txnDate<td()){
-    if(!confirm('Bu əməliyyat keçmiş tarixə aiddir. Əgər həmin günün kassa bağlanışı aparılıbsa, yekunlarda fərq yarana bilər. Silinsin?'))return;
+    if(!confirm('Bu əməliyyat keçmiş tarixə aiddir. Əgər həmin günün kassa bağlanışı aparılıbsa, yekunlarda fərq yarana bilər. Silinsin?'+commNote))return;
   } else {
-    if(!confirm('Bu əməliyyatı silmək istədiyinizdən əminsinizmi?'))return;
+    if(!confirm('Bu əməliyyatı silmək istədiyinizdən əminsinizmi?'+commNote))return;
   }
   S.saving=true;render();
   try{
@@ -10883,6 +10986,10 @@ async function deleteTxn(id){
       null
     );
     if(S.kassaData)S.kassaData.txns=S.kassaData.txns.filter(function(t){return t.id!==id;});
+    if(comm){
+      try{await removePosCommission(comm,'deleteTxn');}
+      catch(e){alert('Ödəniş silindi, amma POS komissiyası silinmədi. Kassada əl ilə silin. ('+e.message+')');}
+    }
     invalidateDataIntegrityResults('Əməliyyat silindi ('+id+')');
     if(subId)await recalcSubscriptionPaid(subId);
     // custDetail yenilə — transaction silindikdən sonra profil anında düzəlsin
@@ -10978,7 +11085,7 @@ async function submitSubPayment(){
     await recalcSubscriptionPaid(sub.id);
     // POS commission if bank account
     if(acctId===BANK_ACCT_ID){
-      await createPosCommission(amount,payDate,desc);
+      await createPosCommission(amount,payDate,desc,txn.id);
     }
     S.kassaData=null;
     S.showSubPayment=false;
