@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>Erge Pilates — integrity-refresh-mobile-stability-v1-hotfix1</title>
+<title>Erge Pilates — subscription-delete-guard-v1</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#F4F6F4;color:#1a1a1a;min-height:100vh}
@@ -1698,7 +1698,7 @@ function render(){
     +'</div>';
   var _viewLabels={home:'Əsas səhifə',att:'Davamiyyət',cust:'Müştərilər',admin:'Admin',report:'Hesabat',kassa:'Kassa',leads:'CRM / Lead',bron:'Qrup Yerləri',clientRequests:'Müraciətlər'};
   var h='<a class="skip-link" href="#main-content">Əsas məzmuna keç</a><header class="topbar">'
-    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">integrity-refresh-mobile-stability-v1-hotfix1</small></div>'
+    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">subscription-delete-guard-v1</small></div>'
     +'<button id="app-menu-toggle" class="menu-toggle" aria-controls="app-nav" aria-expanded="'+!!S.uiNavOpen+'" onclick="uiToggleMenu()">'
     +'<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>'
     +'<span class="menu-view-label">'+escHtml(_viewLabels[S.view]||'Menyu')+'</span><span class="menu-caption">Menyu</span></button>'
@@ -9019,30 +9019,60 @@ async function doSnapshotRefresh(custId){
   render();
 }
 
+// ── SUBSCRIPTION DELETE GUARD (subscription-delete-guard-v1) ──
+// Ödənişi, kassa əməliyyatı və ya gəlişi olan abunə silinmir. Gəlişlərə toxunulmur.
+async function writeSubDeleteAudit(subId,action,summary,snapshot){
+  var ok=await logAudit('subscription',subId,action,summary,snapshot,null);
+  return ok===true;
+}
+function removeSubLocal(subId){
+  D.subscriptions=D.subscriptions.filter(function(s){return s.id!==subId;});
+  if(S.custDetail&&S.custDetail.subs){
+    S.custDetail.subs=S.custDetail.subs.filter(function(s){return s.id!==subId;});
+  }
+}
 async function deleteSub(subId){
-  if(!confirm('Bu abunəliyi silmək istədiyinizdən əminsinizmi?\nBağlı davamiyyət qeydləri saxlanacaq, sadəcə abunəliklə əlaqəsi kəsiləcək.'))return;
+  if(S.saving)return;
   S.saving=true;render();
   try{
-    // Unlink attendances first
-    var r1=await fetch(BASE+'/attendances?subscription_id=eq.'+subId,{
-      method:'PATCH',
-      headers:Object.assign({},H,{'Prefer':'return=minimal'}),
-      body:JSON.stringify({subscription_id:null})
-    });
-    if(!r1.ok)throw new Error(await r1.text());
-    // Delete subscription
-    var r2=await fetch(BASE+'/subscriptions?id=eq.'+subId,{
-      method:'DELETE',
-      headers:Object.assign({},H,{'Prefer':'return=minimal'})
-    });
-    if(!r2.ok)throw new Error(await r2.text());
-    // Update local data
-    D.subscriptions=D.subscriptions.filter(function(s){return s.id!==subId;});
-    if(S.custDetail){
-      S.custDetail.subs=S.custDetail.subs.filter(function(s){return s.id!==subId;});
+    var q=encodeURIComponent(subId);
+    var rows=await dbGet('subscriptions','id=eq.'+q);
+    if(!rows.length){
+      removeSubLocal(subId);
+      alert('Bu abunəlik artıq bazada yoxdur.');
+    }else{
+      var sub=rows[0];
+      var txns=await dbGet('transactions','subscription_id=eq.'+q+'&select=id');
+      var atts=await dbGet('attendances','subscription_id=eq.'+q+'&select=id');
+      var reasons=[];
+      if(money(sub.price_paid||0)>0)reasons.push('• ödəniş edilib: '+money(sub.price_paid)+' AZN');
+      if(txns.length)reasons.push('• kassada bağlı əməliyyat var: '+txns.length);
+      if(atts.length)reasons.push('• gəliş qeydi var: '+atts.length);
+      if(reasons.length){
+        alert('Bu abunəliyi silmək olmaz:\n\n'+reasons.join('\n'));
+      }else if(confirm('Bu abunəliyi silmək istədiyinizdən əminsinizmi?\n'+sub.program_name+' ('+fmt(sub.start_date)+' → '+fmt(sub.end_date)+')')){
+        var freezes=await dbGet('freezes','subscription_id=eq.'+q);
+        var snapshot=Object.assign({},sub,{freezes:freezes});
+        var label=sub.program_name+' — '+sub.customer_id;
+        if(!await writeSubDeleteAudit(subId,'delete_request','Silmə sorğusu: '+label,snapshot)){
+          throw new Error('Audit qeydi yazılmadı, abunəlik silinmədi.');
+        }
+        // price_paid şərti silmə anında bazada yoxlanır; gəliş və kassa bağlılığını FK qoruyur.
+        var r=await fetch(BASE+'/subscriptions?id=eq.'+q+'&or=(price_paid.is.null,price_paid.lte.0)',{method:'DELETE',headers:H});
+        var errText=r.ok?'':await r.text();
+        var deleted=r.ok?await r.json():[];
+        if(!deleted.length){
+          await writeSubDeleteAudit(subId,'delete_blocked','Silinmədi: '+label,{error:errText||'şərt ödənmədi'});
+          throw new Error('Abunəlik silinmədi: bu arada ona ödəniş və ya gəliş bağlanıb. Səhifəni yeniləyib yoxlayın.');
+        }
+        removeSubLocal(subId);
+        invalidateDataIntegrityResults('Abunəlik silindi ('+subId+')');
+        if(!await writeSubDeleteAudit(subId,'delete','Abunəlik silindi: '+label,snapshot)){
+          alert('Abunəlik silindi, amma yekun audit qeydi yazılmadı (silmə sorğusu auditdə var).');
+        }
+      }
     }
-    invalidateDataIntegrityResults('Abunəlik silindi ('+subId+')');
-  }catch(e){alert('Xeta: '+e.message);}
+  }catch(e){alert('Xəta: '+e.message);}
   S.saving=false;render();
 }
 function openEditSub(subId){S.editSub=subId;render();}
@@ -10158,9 +10188,12 @@ async function logAudit(entityType, entityId, action, summary, oldVal, newVal){
     if(!r.ok){
       var errText='';try{errText=await r.text();}catch(te){}
       console.warn('[audit] log failed ('+r.status+'):', errText);
+      return false;
     }
+    return true;
   }catch(e){
     console.warn('[audit] logAudit error:', e.message);
+    return false;
   }
 }
 
