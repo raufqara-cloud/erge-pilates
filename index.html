@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>Erge Pilates — audit-speed-v1</title>
+<title>Erge Pilates — birth-date-guard-v1</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#F4F6F4;color:#1a1a1a;min-height:100vh}
@@ -396,10 +396,6 @@ body:has(.ov){overflow:hidden}
 .birthday-wa svg { width:24px; height:24px; }
 .birthday-wa:disabled { background:#f3f5f4; color:#66736d; border-color:#dce4df; cursor:not-allowed; }
 .birthday-pager { justify-content:center; margin-top:12px; }
-.birthday-policy { margin:12px 0; padding:12px; border:1px solid #ead3a0; border-radius:10px; background:#fff8e7; font-size:13px; overflow-wrap:anywhere; }
-.birthday-policy summary { cursor:pointer; font-weight:600; }
-.birthday-policy p,.birthday-policy ul { margin-top:8px; }
-.birthday-policy ul { padding-left:20px; }
 .birthday-mobile-label { display:none; }
 @media(max-width:767px) {
  .birthday-stats { grid-template-columns:repeat(2,minmax(0,1fr)); }
@@ -1304,6 +1300,7 @@ async function doAddCust(name,phone,birth){
   if(S.saving||S.customerIdentityBusy)return;
   var identity=validateCustomerIdentityInput(name,phone,birth);
   if(!identity)return;
+  if(!confirmBirthDateAge(identity.birth_date))return;
   S.customerIdentityBusy=true;
   var started=false;
   try{
@@ -1696,6 +1693,8 @@ async function doAtt(custId,subId,classTime,instId,attDate){
       for(var i=0;i<D.instructors.length;i++){if(D.instructors[i].id===instId){inst=D.instructors[i];break;}}
       sub=await getSubscriptionForAttendance(custId,subId,_attDate);
       if(!sub){S.saving=false;render();return;}
+      // Partner ay limit xəbərdarlığı (abunə ilə davamiyyət)
+      if(isPartnerProgId(sub.program_id)&&!warnIfPartnerLimit(custId,cust?cust.name:custId,_attDate)){S.saving=false;render();return;}
       // Activate pending subscription on first attendance
       if(sub&&sub.status==='pending'){
         var activationBefore=subscriptionAuditSnapshot(sub,'doAtt');
@@ -1783,7 +1782,7 @@ function render(){
     +'</div>';
   var _viewLabels={home:'Əsas səhifə',att:'Davamiyyət',cust:'Müştərilər',admin:'Admin',report:'Hesabat',kassa:'Kassa',leads:'CRM / Lead',bron:'Qrup Yerləri',clientRequests:'Müraciətlər'};
   var h='<a class="skip-link" href="#main-content">Əsas məzmuna keç</a><header class="topbar">'
-    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">audit-speed-v1</small></div>'
+    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">birth-date-guard-v1</small></div>'
     +'<button id="app-menu-toggle" class="menu-toggle" aria-controls="app-nav" aria-expanded="'+!!S.uiNavOpen+'" onclick="uiToggleMenu()">'
     +'<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>'
     +'<span class="menu-view-label">'+escHtml(_viewLabels[S.view]||'Menyu')+'</span><span class="menu-caption">Menyu</span></button>'
@@ -3499,8 +3498,8 @@ function isPartnerProgId(progId){
   return false;
 }
 
-function getPartnerMonthStats(custId){
-  var cm=curMonth();
+function getPartnerMonthStats(custId,attDate){
+  var cm=attDate?String(attDate).slice(0,7):curMonth();
   var used=0;
   var attsArr=(S.custDetail&&S.selCust===custId&&S.custDetail.atts)?S.custDetail.atts:D.attendances;
   for(var i=0;i<attsArr.length;i++){
@@ -3513,10 +3512,11 @@ function getPartnerMonthStats(custId){
 }
 
 // Returns false if user cancels, true if should proceed
-function warnIfPartnerLimit(custId,custName){
-  var stats=getPartnerMonthStats(custId);
+function warnIfPartnerLimit(custId,custName,attDate){
+  var stats=getPartnerMonthStats(custId,attDate);
   if(!stats.over)return true;
-  var msg=(custName||custId)+' bu ay artıq '+stats.used+'/'+stats.limit+' partner məşqə gəlib.\n';
+  var period=(attDate&&String(attDate).slice(0,7)!==td().slice(0,7))?String(attDate).slice(0,7)+' ayında':'bu ay';
+  var msg=(custName||custId)+' '+period+' artıq '+stats.used+'/'+stats.limit+' partner məşqə gəlib.\n';
   if(stats.used===stats.limit)msg+='Limit dolub. 13-cü məşqi yenə də əlavə etmək istəyirsinizmi?';
   else msg+='Limit '+(stats.used-stats.limit)+' dəfə aşılıb. Davam etmək istəyirsinizmi?';
   return confirm(msg);
@@ -6288,7 +6288,8 @@ async function confirmSlotSinglePay(custId){
   if(!instId){alert('Əvvəl instruktor seçin.');return;}
   // Partner ay limit xəbərdarlığı
   if(isPartnerEntryProgram(programId)){
-    if(!warnIfPartnerLimit(custId,cust?cust.name:custId))return;
+    var limitCust=D.customers.filter(function(x){return x.id===key;})[0];
+    if(!warnIfPartnerLimit(key,limitCust?limitCust.name:key,sd.dateStr))return;
   }
   var entryItem=getSlotPayCustomer(key);
   var entryType=entryItem?entryItem.entryPaymentType:'single';
@@ -6477,7 +6478,7 @@ async function createAttendance(custId, subId, classTime, instId, attDate){
   try{
     // Partner ay limit xəbərdarlığı (slot attendance)
     if(isPartnerProgId(sub.program_id)){
-      if(!warnIfPartnerLimit(custId,cust.name))return null;
+      if(!warnIfPartnerLimit(custId,cust.name,attDate))return null;
     }
     // Check duplicate: customer_id + class_date (günlük 1 dəfə, saat fərqi nəzərə alınmır)
     if(hasCustomerAttendanceOnDate(custId,attDate)){
@@ -9034,7 +9035,7 @@ async function submitSingleAtt(){
   // Partner ay limit xəbərdarlığı
   if(isPartnerProgId(progId)){
     var cObj2=null;for(var i=0;i<D.customers.length;i++){if(D.customers[i].id===S.singleCust){cObj2=D.customers[i];break;}}
-    if(!warnIfPartnerLimit(S.singleCust,cObj2?cObj2.name:S.singleCust))return;
+    if(!warnIfPartnerLimit(S.singleCust,cObj2?cObj2.name:S.singleCust,saDate||td()))return;
   }
   if(progId!=='RTEST'&&paid<=0){alert('Məbləğ 0-dan böyük olmalıdır');return;}
   if(progId!=='RTEST'&&paid>0&&!saAcctIdPre){
@@ -9322,6 +9323,8 @@ async function submitEditCust(){
       break;
     }
   }
+  // Köhnə tarix dəyişmirsə, telefon/ad redaktəsi bloklanmır.
+  if((!_oldSnap||_oldSnap.birth_date!==identity.birth_date)&&!confirmBirthDateAge(identity.birth_date))return;
   S.customerIdentityBusy=true;
   var started=false;
   try{
@@ -11940,6 +11943,23 @@ function validateCustomerIdentityInput(name,phone,birth){
   }
   return{name:name,phone:canonical,birth_date:birth};
 }
+// birth-date-age-check-v1: yalnız yeni və ya dəyişdirilən doğum tarixi üçün.
+var BIRTH_AGE_MIN=5,BIRTH_AGE_ADULT=15,BIRTH_AGE_MAX=90;
+function customerAgeOn(birth,today){
+  var p=String(birth).split('-').map(Number);
+  return today.y-p[0]-((today.m<p[1]||(today.m===p[1]&&today.d<p[2]))?1:0);
+}
+function confirmBirthDateAge(birth){
+  var today=birthdayToday();
+  if(birthdayParse(birth,today).kind==='future'){alert('Doğum tarixi gələcək tarix ola bilməz.');return false;}
+  var age=customerAgeOn(birth,today);
+  if(age<BIRTH_AGE_MIN||age>BIRTH_AGE_MAX){
+    alert('Doğum tarixinə görə yaş '+age+' alınır. '+BIRTH_AGE_MIN+' yaşdan kiçik və '+BIRTH_AGE_MAX+' yaşdan böyük qəbul edilmir.\nTarixi (xüsusən ili) yoxlayın.');
+    return false;
+  }
+  if(age<BIRTH_AGE_ADULT)return confirm('Doğum tarixinə görə yaş '+age+' alınır. Tarix doğrudur?');
+  return true;
+}
 async function fetchCustomerIdentityRows(){
   // Complete fresh on-demand identity scan, independent of D.customers/loadAll().
   var rows=await dbGetAll('customers','select=id,name,phone,birth_date&order=id.asc',1000);
@@ -12907,7 +12927,7 @@ async function submitConvertLead(){
     if(existingCust){
       if(!confirm('Lead bu müştəriyə bağlanacaq:\n'+customerIdentityLabel(existingCust)
         +'\n\nDaxil edilən şəxs: '+identity.name+' — '+identity.birth_date+'\nMəlumatları yoxladınız? Davam edilsin?'))return;
-    }else if(!confirm('Yeni müştəri yaradılsın?\n'+identity.name+'\n'+identity.phone+'\n'+identity.birth_date))return;
+    }else if(!confirmBirthDateAge(identity.birth_date)||!confirm('Yeni müştəri yaradılsın?\n'+identity.name+'\n'+identity.phone+'\n'+identity.birth_date))return;
     S.saving=true;started=true;render();
     if(!existingCust){
       newCust=await createCustomerFromLead(lead,identity);
@@ -14348,6 +14368,8 @@ function birthdayDay(y,m,d){
 }
 function birthdayCivil(day){const date=new Date(day*86400000);return {y:date.getUTCFullYear(),m:date.getUTCMonth()+1,d:date.getUTCDate()};}
 function birthdayLeap(y){return y%4===0&&(y%100!==0||y%400===0);}
+// 29 fevral doğumlular adi ildə 28 fevralda təbrik olunur.
+function birthdayOccurrence(y,dob){return birthdayDay(y,dob.m,dob.m===2&&dob.d===29&&!birthdayLeap(y)?28:dob.d);}
 function birthdayParse(raw,today){
   if(raw===null||raw===undefined||raw==='')return {kind:'missing'};
   if(typeof raw!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(raw))return {kind:'invalid'};
@@ -14359,31 +14381,28 @@ function birthdayParse(raw,today){
 function birthdayModel(rows,today){
   const base=birthdayDay(today.y,today.m,today.d),weekday=new Date(base*86400000).getUTCDay();
   const monday=base-((weekday+6)%7),end=monday+6;
-  const result={key:[today.y,today.m,today.d].join('-'),today,base,rows:[],leap:[],quality:{missing:0,invalid:0,future:0},stats:{today:0,tomorrow:0,next7:0,month:0}};
+  const result={key:[today.y,today.m,today.d].join('-'),today,base,rows:[],quality:{missing:0,invalid:0,future:0},stats:{today:0,tomorrow:0,next7:0,month:0}};
   for(const customer of rows){
     const dob=birthdayParse(customer.birth_date,today);
     if(dob.kind!=='valid'){result.quality[dob.kind]++;continue;}
     let year=today.y;
-    while((dob.m===2&&dob.d===29&&!birthdayLeap(year))||birthdayDay(year,dob.m,dob.d)<base)year++;
-    const next=birthdayDay(year,dob.m,dob.d),days=next-base;
+    while(birthdayOccurrence(year,dob)<base)year++;
+    const next=birthdayOccurrence(year,dob),days=next-base;
     // Week/month filters include elapsed calendar birthdays; days/age still refer to the next real birthday.
     let inWeek=false;
     for(const weekYear of new Set([birthdayCivil(monday).y,birthdayCivil(end).y])){
-      if(dob.m===2&&dob.d===29&&!birthdayLeap(weekYear))continue;
-      const occurrence=birthdayDay(weekYear,dob.m,dob.d);
+      const occurrence=birthdayOccurrence(weekYear,dob);
       if(occurrence>=monday&&occurrence<=end)inWeek=true;
     }
     const row={...customer,dob,days,age:year-dob.y,nextYear:year,inWeek,inMonth:dob.m===today.m,
-      policy:dob.m===2&&dob.d===29&&!birthdayLeap(today.y)};
+      leapShift:dob.m===2&&dob.d===29&&!birthdayLeap(year)};
     result.rows.push(row);
-    if(row.policy)result.leap.push(row);
     if(days===0)result.stats.today++;
     if(days===1)result.stats.tomorrow++;
     if(days<7)result.stats.next7++;
     if(row.inMonth)result.stats.month++;
   }
   result.rows.sort((a,b)=>a.days-b.days||String(a.name||'').localeCompare(String(b.name||''),'az')||a.id.localeCompare(b.id));
-  result.leap.sort((a,b)=>String(a.name||'').localeCompare(String(b.name||''),'az'));
   return result;
 }
 function birthdayGetModel(state){
@@ -14491,7 +14510,7 @@ function rBirthdayRow(row,state){
   const day=String(row.dob.d).padStart(2,'0')+'.'+String(row.dob.m).padStart(2,'0');
   const name='<button type="button" class="birthday-name" data-id="'+escHtml(row.id)+'" onclick="birthdayCustomerCard(this.dataset.id)">'+escHtml(row.name)+'</button>';
   const cells=[['Müştəri',name+(row.days===0?'<span class="badge b-green">🎂 Bu gün</span>':'')],['Telefon',escHtml(row.phone||'—')],
-    ['Ad günü','<strong>'+day+'</strong>'+(row.policy?'<small class="birthday-note">29 fevral · təbrik siyasəti gözlənilir</small>':'')],
+    ['Ad günü','<strong>'+day+'</strong>'+(row.leapShift?'<small class="birthday-note">Bu dəfə 28 fevralda qeyd olunur</small>':'')],
     ['Qalan gün',String(row.days)+(row.nextYear!==state.model.today.y?'<small class="birthday-note">Növbəti: '+row.nextYear+'</small>':'')],
     ['Yaş',String(row.age)],['WhatsApp',rBirthdayWhatsApp(row,state)]];
   return '<tr role="row"'+(row.days===0?' class="birthday-today"':'')+'>'+cells.map(([label,value])=>'<td role="cell"><span class="birthday-mobile-label" aria-hidden="true">'+label+'</span>'+value+'</td>').join('')+'</tr>';
@@ -14507,8 +14526,7 @@ function rBirthdayResults(state){
     ' · Tam yüklənib: '+state.rows.length+' müştəri · Etibarlı DOB: '+model.rows.length+'.<br>Doğum tarixi boş: '+quality.missing+' · Səhv format/tarix: '+quality.invalid+' · Gələcək tarix: '+quality.future+'.</p>';
   if(state.contactError)html+='<div class="al al-y" role="status">'+escHtml(state.contactError)+' Ad günü siyahısı tamdır; WhatsApp yoxlama tamamlanana qədər bağlıdır.</div>';
   if(state.contactWarning)html+='<p class="birthday-caption">'+escHtml(state.contactWarning)+'</p>';
-  if(model.leap.length)html+='<details class="birthday-policy"><summary>29 fevral: '+model.leap.length+' müştəri — adi il üçün təbrik siyasəti gözlənilir</summary><p>28 fevral və ya 1 mart avtomatik seçilməyib. Qalan gün və yaş növbəti həqiqi 29 fevrala hesablanır.</p><ul>'+model.leap.map(row=>'<li>'+escHtml(row.name)+' · 29.02 · növbəti '+row.nextYear+'</li>').join('')+'</ul></details>';
-  html+='<p class="birthday-caption">'+selected.length+' nəticə · Qalan gün və yaş növbəti həqiqi ad gününə görədir. “Bu həftə” B.e.–Bazar, “Bu ay” isə keçmiş ad günlərini də əhatə edir.</p>';
+  html+='<p class="birthday-caption">'+selected.length+' nəticə · Qalan gün və yaş növbəti ad gününə görədir (29 fevral adi ildə 28 fevralda). “Bu həftə” B.e.–Bazar, “Bu ay” isə keçmiş ad günlərini də əhatə edir.</p>';
   if(!selected.length)return html+'<div class="empty">Seçilmiş filtr üzrə müştəri tapılmadı.</div>';
   html+='<div class="birthday-scroll ui-table-scroll" aria-label="Ad günləri siyahısı"><table role="table" class="birthday-table"><thead role="rowgroup"><tr role="row">'+
     ['Müştəri','Telefon','Ad günü','Qalan gün','Yaş','WhatsApp'].map(label=>'<th scope="col" role="columnheader">'+label+'</th>').join('')+
