@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>Erge Pilates — birth-date-guard-v1</title>
+<title>Erge Pilates — load-speed-v1</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#F4F6F4;color:#1a1a1a;min-height:100vh}
@@ -484,19 +484,29 @@ async function dbGet(t,p){
   if(!Array.isArray(rows))throw new Error('Verilənlər bazasından gözlənilən siyahı alınmadı.');
   return rows;
 }
+// Sorğuları 6-6 paralel icra edir; nəticələrin sırası giriş sırası ilə eynidir (load-speed-v1).
+async function inGroups(items,run){
+  var out=[];
+  for(var i=0;i<items.length;i+=6)out=out.concat(await Promise.all(items.slice(i,i+6).map(run)));
+  return out;
+}
+// Birinci səhifə tək oxunur; doludursa qalanları 6-6 paralel. Sıra və dayanma qaydası əvvəlki kimidir (load-speed-v1).
 async function dbGetAll(t,p,chunk){
   chunk=chunk||1000;
-  var out=[];
-  var offset=0;
-  while(true){
-    var query=(p?p+'&':'')+'limit='+chunk+'&offset='+offset;
-    var rows=await dbGet(t,query);
-    if(!rows||!rows.length)break;
-    out=out.concat(rows);
-    if(rows.length<chunk)break;
-    offset+=chunk;
-    if(offset>100000){console.warn('dbGetAll safety stop',t,out.length);break;}
+  function page(offset){return dbGet(t,(p?p+'&':'')+'limit='+chunk+'&offset='+offset);}
+  var out=await page(0);
+  if(out.length<chunk)return out;
+  var offset=chunk;
+  while(offset<=100000){
+    var reqs=[];
+    for(var i=0;i<6&&offset<=100000;i++,offset+=chunk)reqs.push(page(offset));
+    var pages=await Promise.all(reqs);
+    for(var j=0;j<pages.length;j++){
+      out=out.concat(pages[j]);
+      if(pages[j].length<chunk)return out;
+    }
   }
+  console.warn('dbGetAll safety stop',t,out.length);
   return out;
 }
 async function dbPost(t,b){
@@ -1282,9 +1292,10 @@ async function loadAll(){
       dbGet('accounts','order=sort_order&is_active=eq.true'),
       dbGet('instructors','order=full_name'),
       dbGetAll('customers','order=name,id',1000),
-      dbGetAll('subscriptions','order=start_date.desc,id',1000)
+      dbGetAll('subscriptions','order=start_date.desc,id',1000),
+      dbGetAll('attendances','order=class_date.desc,id',1000)
     ]);
-    var allAtts=await dbGetAll('attendances','order=class_date.desc,id',1000);
+    var allAtts=res[5];
     D.programs=res[0];D.accounts=res[1]||[];D._allInstructors=res[2];D.instructors=res[2].filter(function(x){return x.is_active!==false;});D.customers=res[3];
     D.subscriptions=res[4];D.attendances=allAtts||[];D.attFull=true;
     // Fetch today's attendances from DB directly
@@ -1782,7 +1793,7 @@ function render(){
     +'</div>';
   var _viewLabels={home:'Əsas səhifə',att:'Davamiyyət',cust:'Müştərilər',admin:'Admin',report:'Hesabat',kassa:'Kassa',leads:'CRM / Lead',bron:'Qrup Yerləri',clientRequests:'Müraciətlər'};
   var h='<a class="skip-link" href="#main-content">Əsas məzmuna keç</a><header class="topbar">'
-    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">birth-date-guard-v1</small></div>'
+    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">load-speed-v1</small></div>'
     +'<button id="app-menu-toggle" class="menu-toggle" aria-controls="app-nav" aria-expanded="'+!!S.uiNavOpen+'" onclick="uiToggleMenu()">'
     +'<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>'
     +'<span class="menu-view-label">'+escHtml(_viewLabels[S.view]||'Menyu')+'</span><span class="menu-caption">Menyu</span></button>'
@@ -6834,10 +6845,13 @@ async function fetchIzleme(force){
     // 5. Fetch fresh attendance count per subscription from DB (batched, 50 per call)
     var freshSubAttCount={};
     var batchSize=50;
-    for(var b=0;b<allSubIds.length;b+=batchSize){
-      var batch=allSubIds.slice(b,b+batchSize);
-      if(!batch.length)break;
-      var batAtts=await dbGetAll('attendances','subscription_id=in.('+batch.join(',')+')&select=subscription_id,id&order=id',1000);
+    var idBatches=[];
+    for(var b=0;b<allSubIds.length;b+=batchSize)idBatches.push(allSubIds.slice(b,b+batchSize));
+    var batchRows=await inGroups(idBatches,function(batch){
+      return dbGetAll('attendances','subscription_id=in.('+batch.join(',')+')&select=subscription_id,id&order=id',1000);
+    });
+    for(var b=0;b<batchRows.length;b++){
+      var batAtts=batchRows[b];
       for(var i=0;i<batAtts.length;i++){
         var sid=batAtts[i].subscription_id;
         if(sid)freshSubAttCount[sid]=(freshSubAttCount[sid]||0)+1;
@@ -7606,13 +7620,14 @@ async function fetchMovement(ym){
       dbGetAll('attendances','class_date=lte.'+movMonthEnd(ym)+'&order=class_date,id',1000)
     ]);
     var data=calcMovement(ym,{customers:rows[0],subscriptions:rows[1],attendances:rows[2]});
-    for(var offset=0;offset<data.lost.length;offset+=50){
-      var group=data.lost.slice(offset,offset+50);
+    var groups=[];
+    for(var offset=0;offset<data.lost.length;offset+=50)groups.push(data.lost.slice(offset,offset+50));
+    await inGroups(groups,async function(group){
       var ids=group.map(function(item){return item.cid;});
       var bookings=await dbGetAll('bookings','is_active=eq.true&type=eq.permanent&customer_id=in.('+ids.join(',')+')&select=id,customer_id&order=id',1000);
       var booked=new Set(bookings.map(function(row){return row.customer_id;}));
       group.forEach(function(item){item.hasBron=booked.has(item.cid);});
-    }
+    });
     return data;
   },function(data){if(S.reportMonth===ym)S.movData=data;},false);
   paintMovement();
