@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>Erge Pilates — pos-commission-sync-v1</title>
+<title>Erge Pilates — half-writes-v1</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#F4F6F4;color:#1a1a1a;min-height:100vh}
@@ -1736,13 +1736,14 @@ async function doAtt(custId,subId,classTime,instId,attDate){
 async function doFreeze(subId,days,note){
   if(S.saving)return;
   S.saving=true;
-  var freezeRecorded=false,sub=null,newEnd=null;
+  var freezeRecorded=false,sub=null,newEnd=null,freezeId=null;
   try{
     sub=await readSubscriptionDates(subId);
     validateSubscriptionRange(sub.start_date,sub.end_date);
     newEnd=addDays(sub.end_date,parseInt(days));
     await assertLinkedAttendanceFits(sub,sub.start_date,newEnd);
-    await dbPost('freezes',{id:uid(),subscription_id:subId,freeze_start:td(),freeze_end:newEnd,days_count:parseInt(days),original_end_date:sub.end_date,note:note||''});
+    freezeId=uid();
+    await dbPost('freezes',{id:freezeId,subscription_id:subId,freeze_start:td(),freeze_end:newEnd,days_count:parseInt(days),original_end_date:sub.end_date,note:note||''});
     freezeRecorded=true;
     await patchSubscriptionDates(sub,{end_date:newEnd,freeze_end:newEnd});
     logFreezeAudit('create','Dondurma '+parseInt(days)+' gün',sub,auditPick(sub,['end_date','freeze_end']),{end_date:newEnd,freeze_end:newEnd,days_count:parseInt(days),source_flow:'doFreeze'});
@@ -1750,6 +1751,16 @@ async function doFreeze(subId,days,note){
     invalidateDataIntegrityResults('Dondurma tarixi dəyişdi');
     S.showFreeze=false;
   }catch(e){
+    // Yarımçıq yazı: abunə tarixi dəyişməyibsə dondurma qeydi geri götürülür (half-writes-v1).
+    if(freezeRecorded){
+      try{
+        var now=await readSubscriptionDates(subId);
+        if(now.end_date===sub.end_date&&now.freeze_end===sub.freeze_end){
+          var rb=await fetch(BASE+'/freezes?id=eq.'+encodeURIComponent(freezeId),{method:'DELETE',headers:Object.assign({},H,{'Prefer':'return=minimal'})});
+          if(rb.ok){alert('Dondurma yazılmadı, heç nə dəyişmədi. Yenidən cəhd edin. ('+e.message+')');return;}
+        }
+      }catch(undoError){console.warn('[freeze] undo:',undoError.message);}
+    }
     if(freezeRecorded)S.showFreeze=false;
     if(freezeRecorded)logFreezeAudit('create','Dondurma qeydi yazıldı, abunə tarixi təsdiqlənmədi',sub,auditPick(sub,['end_date','freeze_end']),{days_count:parseInt(days),intended_end_date:newEnd,date_update_failed:true,source_flow:'doFreeze'});
     alert((freezeRecorded?'Dondurma qeydi yazıldı. Abunəliyin tarixini yeniləyib yoxlayın. ':'Xəta: ')+e.message);
@@ -1771,7 +1782,7 @@ function render(){
     +'</div>';
   var _viewLabels={home:'Əsas səhifə',att:'Davamiyyət',cust:'Müştərilər',admin:'Admin',report:'Hesabat',kassa:'Kassa',leads:'CRM / Lead',bron:'Qrup Yerləri',clientRequests:'Müraciətlər'};
   var h='<a class="skip-link" href="#main-content">Əsas məzmuna keç</a><header class="topbar">'
-    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">pos-commission-sync-v1</small></div>'
+    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">half-writes-v1</small></div>'
     +'<button id="app-menu-toggle" class="menu-toggle" aria-controls="app-nav" aria-expanded="'+!!S.uiNavOpen+'" onclick="uiToggleMenu()">'
     +'<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>'
     +'<span class="menu-view-label">'+escHtml(_viewLabels[S.view]||'Menyu')+'</span><span class="menu-caption">Menyu</span></button>'
@@ -3409,6 +3420,8 @@ async function cancelTrialSlot(exId,leadId){
     if(lead.status==='trial_done'||lead.trial_done_at)throw new Error('Bu lead artıq sınaq məşqinə davamiyyət kimi qeyd edilib. Əvvəlcə lead kartından sınaq davamiyyətini silin, sonra slotu silə bilərsiniz.');
     if(!exId||lead.trial_booking_ex_id!==exId)throw new Error('Sınaq slotunun bağlantısı dəyişib. Siyahını yeniləyin.');
     var ex=(S.bronExceptions||[]).find(function(x){return x.id===exId;});
+    // Silməzdən əvvəl tam sətir saxlanılır ki, Lead yenilənməsə slot geri yazıla bilsin.
+    var exRow=((await dbGet('booking_exceptions','id=eq.'+encodeURIComponent(exId)))||[])[0]||null;
     deleteAttempted=true;
     var r=await fetch(BASE+'/booking_exceptions?id=eq.'+encodeURIComponent(exId),{method:'DELETE',headers:Object.assign({},H,{'Prefer':'return=minimal'})});
     if(!r.ok)throw new Error(await r.text());
@@ -3419,7 +3432,18 @@ async function cancelTrialSlot(exId,leadId){
     var cached=getLead(leadId);if(cached)Object.assign(cached,body);
     logAudit('lead',leadId,'trial_slot_cancelled','Sınaq slotu silindi — '+escHtml(lead.name||leadId)+(ex?' — '+(ex.exception_date||''):''),{status:lead.status,trial_booking_ex_id:exId},Object.assign({source_flow:'cancelTrialSlot'},body));
   }catch(e){
-    if(deleted)alert('Slot silindi, lakin Lead yenilənməsi təsdiqlənmədi. Əməliyyat tam uğurlu sayılmır. Administrator yoxlaması tələb olunur; statusu əl ilə dəyişməyin.\nLead ID: '+leadId+'; Slot ID: '+exId+'\nXəta: '+e.message);
+    var restored=false;
+    if(deleted&&exRow){
+      try{
+        var cur=await trialFreshLead(leadId);
+        if(cur.trial_booking_ex_id===exId){
+          await dbPost('booking_exceptions',exRow);restored=true;
+          if(S.bronExceptions)S.bronExceptions.push(exRow);
+        }
+      }catch(undoError){console.warn('[trial] restore:',undoError.message);}
+    }
+    if(restored)alert('Slot ləğv edilmədi, heç nə dəyişmədi. Yenidən cəhd edin. ('+e.message+')');
+    else if(deleted)alert('Slot silindi, lakin Lead yenilənməsi təsdiqlənmədi. Əməliyyat tam uğurlu sayılmır. Administrator yoxlaması tələb olunur; statusu əl ilə dəyişməyin.\nLead ID: '+leadId+'; Slot ID: '+exId+'\nXəta: '+e.message);
     else if(deleteAttempted)alert('Slotun silinməsi təsdiqlənmədi; nəticə qeyri-müəyyəndir. Lead statusu dəyişdirilmədi. Administrator yoxlaması tələb olunur.\nLead ID: '+leadId+'; Slot ID: '+exId+'\nXəta: '+e.message);
     else alert('Slot ləğv edilmədi: '+e.message);
   }finally{
@@ -9403,7 +9427,11 @@ async function editFreeze(subId){
     logFreezeAudit(action==='1'?'cancel':'edit',action==='1'?'Dondurma ləğv edildi':'Dondurma tarixi dəyişdi',sub,
       auditPick(sub,['end_date','freeze_end']),{end_date:patch.end_date,freeze_end:patch.freeze_end,source_flow:'editFreeze'});
     invalidateDataIntegrityResults('Dondurma tarixi dəyişdi');
-    if(action==='2')await dbPatch('freezes','subscription_id=eq.'+encodeURIComponent(subId),{freeze_end:patch.freeze_end});
+    // Yalnız son dondurma qeydi dəyişir; əvvəlkilərin tarixçəsi qalır.
+    if(action==='2'){
+      var last=await dbGet('freezes','subscription_id=eq.'+encodeURIComponent(subId)+'&order=freeze_start.desc,id.desc&limit=1');
+      if(last&&last[0])await dbPatch('freezes','id=eq.'+encodeURIComponent(last[0].id),{freeze_end:patch.freeze_end});
+    }
   }catch(e){alert((subscriptionUpdated?'Abunəlik yeniləndi. Dondurma tarixçəsini yoxlayın. ':'Xəta: ')+e.message);}
   finally{S.saving=false;render();}
 }
