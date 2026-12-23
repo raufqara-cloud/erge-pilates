@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>Erge Pilates — admin-lists-v1</title>
+<title>Erge Pilates — dup-review-v1</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#F4F6F4;color:#1a1a1a;min-height:100vh}
@@ -1782,7 +1782,7 @@ function render(){
     +'</div>';
   var _viewLabels={home:'Əsas səhifə',att:'Davamiyyət',cust:'Müştərilər',admin:'Admin',report:'Hesabat',kassa:'Kassa',leads:'CRM / Lead',bron:'Qrup Yerləri',clientRequests:'Müraciətlər'};
   var h='<a class="skip-link" href="#main-content">Əsas məzmuna keç</a><header class="topbar">'
-    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">admin-lists-v1</small></div>'
+    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">dup-review-v1</small></div>'
     +'<button id="app-menu-toggle" class="menu-toggle" aria-controls="app-nav" aria-expanded="'+!!S.uiNavOpen+'" onclick="uiToggleMenu()">'
     +'<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>'
     +'<span class="menu-view-label">'+escHtml(_viewLabels[S.view]||'Menyu')+'</span><span class="menu-caption">Menyu</span></button>'
@@ -8066,7 +8066,8 @@ function findOrphanBrons(bookings,subs,customers,today){
       row=out[b.customer_id]={id:b.customer_id,name:names[b.customer_id]||b.customer_id,lastEnd:lastEnd,slots:[],
         reason:!list.length?'Abunəsi yoxdur':unused?'Dərs qalmayıb':'Abunə bitib'};
     }
-    row.slots.push({day:Number(b.day_of_week),time:String(b.time_slot||'')});
+    var m=String(b.note||'').match(/\[source:(\w+)\]/);
+    row.slots.push({day:Number(b.day_of_week),time:String(b.time_slot||''),source:m?m[1]:'studio'});
   });
   return Object.keys(out).map(function(k){
     var r=out[k];r.slots.sort(function(a,b){return a.day-b.day||a.time.localeCompare(b.time);});return r;
@@ -8093,6 +8094,31 @@ function findDuplicateCustomers(rows){
   Object.keys(byPhone).forEach(function(p){add(shared,byPhone[p]);});
   return{sure:sure,shared:shared};
 }
+// Qərar audit_logs-da saxlanır (entity_type=customer_dup). Müştəri datası dəyişmir; son qeyd qüvvədədir.
+function dupKey(g){return g.map(function(c){return c.id;}).sort().join(',');}
+function dupMarks(logs){
+  var m={};
+  logs.forEach(function(l){
+    if(l.action==='dup_reset')delete m[l.entity_id];
+    else m[l.entity_id]={action:l.action,by:l.username||''};
+  });
+  return m;
+}
+async function markDuplicate(key,action){
+  var st=(S.adminLists||{}).dups;
+  if(!st||!st.data||st.saving)return;
+  var ids=key.split(',').join(', ');
+  var text={dup_dismiss:'Dublikat deyil',dup_confirm:'Dublikatdır (birləşdirilməli)',dup_reset:'Dublikat qərarı geri alındı'}[action];
+  if(!confirm(ids+': "'+text+'" qeyd edilsin?'))return;
+  st.saving=true;render();
+  var ok=await logAudit('customer_dup',key,action,text+': '+ids,null,{ids:key.split(',')});
+  st.saving=false;
+  if(ok){
+    if(action==='dup_reset')delete st.marks[key];
+    else st.marks[key]={action:action,by:S.currentUser?visibleUsername(S.currentUser):''};
+  }else alert('Qeyd saxlanmadı. Yenidən cəhd edin.');
+  render();
+}
 async function runAdminList(kind){
   S.adminLists=S.adminLists||{};
   if(S.adminLists[kind]&&S.adminLists[kind].loading)return;
@@ -8102,11 +8128,13 @@ async function runAdminList(kind){
     var data;
     if(kind==='brons'){
       var res=await Promise.all([
-        dbGetAll('bookings','type=eq.permanent&is_active=eq.true&select=id,customer_id,type,is_active,day_of_week,time_slot,valid_until&order=id.asc',1000),
+        dbGetAll('bookings','type=eq.permanent&is_active=eq.true&select=id,customer_id,type,is_active,day_of_week,time_slot,valid_until,note&order=id.asc',1000),
         dbGetAll('subscriptions','select=id,customer_id,status,is_active,is_partner,end_date,remaining&order=id.asc',1000)]);
       data=findOrphanBrons(res[0],res[1],customers,td());
     }else data=findDuplicateCustomers(customers);
-    S.adminLists[kind]={data:data,at:formatBakuDateTime(new Date().toISOString())};
+    var marks={};
+    if(kind==='dups')marks=dupMarks(await dbGetAll('audit_logs','entity_type=eq.customer_dup&select=id,entity_id,action,username&order=created_at.asc,id.asc',1000));
+    S.adminLists[kind]={data:data,marks:marks,at:formatBakuDateTime(new Date().toISOString())};
   }catch(e){S.adminLists[kind]={error:e.message};}
   render();
 }
@@ -8129,17 +8157,40 @@ function rAdminList(kind){
     st.data.forEach(function(r){
       h+='<div class="attitem" style="flex-wrap:wrap;gap:6px"><div>'+listCustomerLink(r.id,r.name)
         +'<div style="font-size:11px;color:#888;margin-top:3px">'+r.slots.map(function(x){return (DAYS_AZ[x.day-1]||x.day)+' '+escHtml(x.time);}).join(', ')+'</div></div>'
-        +'<div style="text-align:right"><span class="badge b-orange">'+r.reason+'</span>'+(r.lastEnd?'<div style="font-size:11px;color:#aaa">son bitmə '+fmt(r.lastEnd)+'</div>':'')+'</div></div>';
+        +'<div style="text-align:right">'+(r.slots.some(function(x){return x.source==='single';})?'<span class="badge b-gray">tək dərs</span> ':'')+(r.slots.some(function(x){return x.source==='partner';})?'<span class="badge b-gray">partnyor</span> ':'')+'<span class="badge b-orange">'+r.reason+'</span>'+(r.lastEnd?'<div style="font-size:11px;color:#aaa">son bitmə '+fmt(r.lastEnd)+'</div>':'')+'</div></div>';
     });
     return h;
   }
+  var marks=st.marks||{},done={dup_confirm:[],dup_dismiss:[]},seen={};
+  function btn(key,action,label,cls){
+    return '<button class="btn '+cls+' btn-sm" onclick="markDuplicate(\''+escHtml(key)+'\',\''+action+'\')" '+(st.saving?'disabled':'')+'>'+label+'</button> ';
+  }
+  function card(g,foot){
+    return '<div style="border:1px solid #eee;border-radius:8px;padding:8px 10px;margin-bottom:6px">'
+      +g.map(function(c){return '<div style="margin:3px 0">'+listCustomerLink(c.id,c.name)+' <span style="font-size:11px;color:#888">'+escHtml(c.phone||'')+(c.birth_date?' · '+fmt(c.birth_date):'')+'</span></div>';}).join('')
+      +'<div style="margin-top:6px">'+foot+'</div></div>';
+  }
+  function title(t,n){return '<div style="font-weight:600;font-size:13px;margin:10px 0 6px">'+t+': '+n+'</div>';}
   [['sure','Çox güman dublikat (eyni doğum tarixi + telefon və ya ad)'],['shared','Ortaq telefon (ailə ola bilər)']].forEach(function(part){
-    var groups=st.data[part[0]];
-    h+='<div style="font-weight:600;font-size:13px;margin:10px 0 6px">'+part[1]+': '+groups.length+'</div>';
+    var open=[];
+    st.data[part[0]].forEach(function(g){
+      var key=dupKey(g),mk=marks[key];
+      if(!mk||!done[mk.action])open.push(g);
+      else if(!seen[key]){seen[key]=true;done[mk.action].push(g);}
+    });
+    h+=title(part[1],open.length);
+    open.forEach(function(g){
+      var key=dupKey(g);
+      h+=card(g,btn(key,'dup_dismiss','Dublikat deyil','btn-gray')+btn(key,'dup_confirm','Dublikatdır','btn-b'));
+    });
+  });
+  [['dup_confirm','Birləşdirilməli (birləşdirmə hələ yoxdur)'],['dup_dismiss','Dublikat deyil kimi qeyd edilib']].forEach(function(part){
+    var groups=done[part[0]];
+    if(!groups.length)return;
+    h+=title(part[1],groups.length);
     groups.forEach(function(g){
-      h+='<div style="border:1px solid #eee;border-radius:8px;padding:8px 10px;margin-bottom:6px">'
-        +g.map(function(c){return '<div style="margin:3px 0">'+listCustomerLink(c.id,c.name)+' <span style="font-size:11px;color:#888">'+escHtml(c.phone||'')+(c.birth_date?' · '+fmt(c.birth_date):'')+'</span></div>';}).join('')
-        +'</div>';
+      var key=dupKey(g);
+      h+=card(g,btn(key,'dup_reset','Geri qaytar','btn-gray')+'<span style="font-size:11px;color:#aaa">'+escHtml(marks[key].by)+'</span>');
     });
   });
   return h;
@@ -10445,6 +10496,7 @@ var AUD_SECTIONS=[
 var AUD_ACTIONS={
   create:'Əlavə edildi',edit:'Dəyişdirildi',update:'Dəyişdirildi',delete:'Silindi',cancel:'Ləğv edildi',
   activate:'Aktivləşdi',convert:'Müştəriyə çevrildi',post:'İcra edildi','import':'Import edildi',
+  dup_dismiss:'Dublikat deyil',dup_confirm:'Dublikatdır',dup_reset:'Dublikat qərarı geri alındı',
   delete_request:'Silmə sorğusu',delete_blocked:'Silinmə bloklandı',deactivate:'Deaktiv edildi',pin_change:'PIN dəyişdi',
   trial_scheduled:'Sınaq planlandı',trial_done:'Sınaq keçirildi',trial_done_reverted:'Sınaq geri alındı',
   trial_slot_cancelled:'Sınaq slotu silindi',trial_fee_version_create:'Sınaq haqqı təyin edildi',
@@ -11514,6 +11566,7 @@ function auditPaymentDrift(txnsArg, subsArg, customersArg){
 }
 
 function auditBronRisks(bookingsArg, subsArg, customersArg){
+  // Abunəsi olmayan bronlar ayrıca "Sahibsiz sabit bronlar" siyahısındadır.
   // Check 6: active permanent booking risks
   var issues=[];
   var brons=bookingsArg||S.bronData||[];
@@ -11522,25 +11575,7 @@ function auditBronRisks(bookingsArg, subsArg, customersArg){
   var custMap={};
   for(var i=0;i<customers.length;i++)custMap[customers[i].id]=customers[i];
 
-  // Valid studio sub: pending (not inactive) OR active non-partner, not expired, remaining>0
   var today=td();
-  var validStudioSubs={};
-  for(var i=0;i<subs.length;i++){
-    var s=subs[i];
-    if(s.is_partner)continue;
-    if(s.is_active===false||s.is_active==='false')continue;
-    var valid=false;
-    if(s.status==='pending'){
-      valid=true;
-    }else{
-      if(s.end_date&&s.end_date>=today&&(parseInt(s.remaining)||0)>0)valid=true;
-    }
-    if(valid){
-      if(!validStudioSubs[s.customer_id])validStudioSubs[s.customer_id]=[];
-      validStudioSubs[s.customer_id].push(s);
-    }
-  }
-
   var slotMap={};
   for(var i=0;i<brons.length;i++){
     var b=brons[i];
@@ -11552,7 +11587,6 @@ function auditBronRisks(bookingsArg, subsArg, customersArg){
     if(!slotMap[slotKey])slotMap[slotKey]=[];
     slotMap[slotKey].push(b);
 
-    // Source detection: explicit note marker only; default studio for audit purposes
     var src='studio';
     if(b.note){var mn=b.note.match(/\[source:(\w+)\]/);if(mn)src=mn[1];}
 
@@ -11564,16 +11598,6 @@ function auditBronRisks(bookingsArg, subsArg, customersArg){
       continue;
     }
 
-    // Risk 2: studio source but no valid non-partner subscription
-    if(src==='studio'){
-      var hasSub=(validStudioSubs[b.customer_id]&&validStudioSubs[b.customer_id].length>0);
-      if(!hasSub){
-        issues.push({customer_id:b.customer_id,
-          customer_name:b.customer_name||(custMap[b.customer_id]&&custMap[b.customer_id].name)||b.customer_id,
-          day_of_week:b.day_of_week,time_slot:b.time_slot||'--',source:src,count:null,
-          reason:'Studio bronu var, aktiv/gözləyən abunəlik tapılmadı (bitmiş və ya qalıqsız abunələr nəzərə alınmır)'});
-      }
-    }
   }
 
   // Risk 3: slot count > 8
