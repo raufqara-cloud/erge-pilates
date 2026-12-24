@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>Erge Pilates — payroll-v1.8</title>
+<title>Erge Pilates — payroll-v1.9</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#F4F6F4;color:#1a1a1a;min-height:100vh}
@@ -1812,7 +1812,7 @@ function render(){
     +'</div>';
   var _viewLabels={home:'Əsas səhifə',att:'Davamiyyət',cust:'Müştərilər',admin:'Admin',report:'Hesabat',kassa:'Kassa',leads:'CRM / Lead',bron:'Qrup Yerləri',clientRequests:'Müraciətlər',payroll:'Ödənişlər'};
   var h='<a class="skip-link" href="#main-content">Əsas məzmuna keç</a><header class="topbar">'
-    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">payroll-v1.8</small></div>'
+    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">payroll-v1.9</small></div>'
     +'<button id="app-menu-toggle" class="menu-toggle" aria-controls="app-nav" aria-expanded="'+!!S.uiNavOpen+'" onclick="uiToggleMenu()">'
     +'<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>'
     +'<span class="menu-view-label">'+escHtml(_viewLabels[S.view]||'Menyu')+'</span><span class="menu-caption">Menyu</span></button>'
@@ -14814,16 +14814,18 @@ async function payLoad(){
     var r=await Promise.all([
       payFetch('payroll_employees?order=full_name,id'),
       payFetch('payroll_terms?order=employee_id,valid_from'),
-      payFetch('payroll_config?order=key,valid_from'),
+      payFetch('payroll_config?key=not.like.bank_tpl*&order=key,valid_from'),
       payFetch('payroll_declared?order=month'),
       payFetch('payroll_runs?order=month.desc'),
       payFetch('payroll_obligations?order=month,id'),
       dbGetAll('staff_members','order=full_name,id',1000),
       dbGetAll('transactions','id=like.PR-*&order=id',1000),
       payFetch('payroll_vacations?order=date_from,id'),
-      payFetch('payroll_history?order=id')
+      payFetch('payroll_history?order=id'),
+      payFetch('payroll_config?key=like.bank_tpl*&select=key,name:value->>name')
     ]);
-    PAY.data={emps:r[0],terms:r[1],config:r[2],declared:r[3],runs:r[4],obs:r[5],staff:r[6],txns:r[7],vac:r[8],hist:r[9]};
+    PAY.data={emps:r[0],terms:r[1],config:r[2],declared:r[3],runs:r[4],obs:r[5],staff:r[6],txns:r[7],vac:r[8],hist:r[9],tpl:{}};
+    r[10].forEach(function(x){PAY.data.tpl[x.key]=x.name||'template';});
     if(!PAY.month)PAY.month=payDefaultMonth();
   }catch(e){PAY.err=e.message;}
   PAY.loading=false;render();
@@ -15218,12 +15220,30 @@ function payMonthsText(list){
   var y={};list.map(function(o){return o.month;}).sort().forEach(function(m){var k=m.slice(0,4);y[k]=y[k]||[];var n=PAY_MONTHS[+m.slice(5,7)-1];if(y[k].indexOf(n)<0)y[k].push(n);});
   return Object.keys(y).sort().map(function(k){return y[k].join(', ')+' '+k;}).join('; ');
 }
+// Bank template-i bir dəfə seçilir və bazada (yalnız admin) saxlanır; sonra fayl birbaşa yaranır.
+async function payTplGet(kind,input){
+  if(input)return input.files[0]||null;
+  var r=await payFetch('payroll_config?key=eq.bank_tpl_'+kind+'&select=value');
+  if(!r.length)throw new Error('Template saxlanmayıb, faylı yenidən seçin');
+  var bin=atob(r[0].value.data),bytes=new Uint8Array(bin.length);
+  for(var i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+  return{name:r[0].value.name,arrayBuffer:async function(){return bytes.buffer;}};
+}
+async function payTplSave(kind,file){
+  try{
+    var bytes=new Uint8Array(await file.arrayBuffer()),bin='';
+    for(var i=0;i<bytes.length;i++)bin+=String.fromCharCode(bytes[i]);
+    await payFetch('payroll_config?on_conflict=key,valid_from',{method:'POST',prefer:'resolution=merge-duplicates,return=minimal',body:{key:'bank_tpl_'+kind,valid_from:'2000-01-01',value:{name:file.name,data:btoa(bin)}}});
+    PAY.data.tpl['bank_tpl_'+kind]=file.name;
+  }catch(e){PAY.err='Fayl yükləndi, amma template yadda saxlanmadı: '+e.message;}
+}
 async function paySalaryFile(input){
-  var file=input.files[0];if(!file)return;
+  if(input&&!input.files[0])return;
   PAY.err='';
   try{
     var list=payExportList(function(o){return o.component==='net';});
     if(!list.length)throw new Error('Ödənilməmiş bank maaşı yoxdur');
+    var file=await payTplGet('salary',input);
     var x=await payOpenXlsx(file);
     var sheet=x.sheets.find(function(s){
       if(s.hidden)return false;var h=s.doc.getElementsByTagName('row')[0];if(!h)return false;
@@ -15238,16 +15258,18 @@ async function paySalaryFile(input){
     });
     payWriteRows(sheet,values,payDataRows(sheet));
     await payDownload(x,sheet,'maas-'+td()+'.xlsx');
+    if(input)await payTplSave('salary',file);
   }catch(e){PAY.err=e.message;}
-  input.value='';render();
+  if(input)input.value='';render();
 }
 var PAY_PURPOSE={income_tax:'gelir vergisi',dsmf_emp:'DSMF',dsmf_er:'DSMF',its_emp:'icbari sigorta',its_er:'icbari sigorta',unemp_emp:'ishsiz sigorta',unemp_er:'ishsiz sigorta',
   sp_simplified:'sadelesdirilmish vergi',sp_dsmf:'DSMF',sp_its:'icbari sigorta',simplified:'sadelesdirilmish vergi',rent_tax:'icare vergisi'};
 // Büdcə faylı: hər kod üzrə bir sətir, seçilən ayların cəmi. Qurumun hesabı template-də eyni kod qrupunun (111, 121, 123, 124) sətrindən götürülür.
 async function payBudgetFile(input){
-  var file=input.files[0];if(!file)return;
+  if(input&&!input.files[0])return;
   PAY.err='';
   try{
+    var file=await payTplGet('budget',input);
     var x=await payOpenXlsx(file);
     var sheet=x.sheets.find(function(s){
       if(s.hidden)return false;var h=s.doc.getElementsByTagName('row')[0];if(!h)return false;
@@ -15269,21 +15291,27 @@ async function payBudgetFile(input){
       values.push({A:p.c.A,B:p.c.B,C:Number(p.c.C),D:code,E:sum,F:p.c.F||'Xeyr',I:payMonthsText(by[k])+' '+PAY_PURPOSE[comp]});
       nodes.push(p.node);
     });
-    if(skipped.length&&!confirm('Bu ödənişlər fayla DÜŞMƏYƏCƏK, ayrıca ödəyin:\n'+skipped.join('\n')+'\n\nDavam edilsin?')){input.value='';return;}
+    if(skipped.length&&!confirm('Bu ödənişlər fayla DÜŞMƏYƏCƏK, ayrıca ödəyin:\n'+skipped.join('\n')+'\n\nDavam edilsin?')){if(input)input.value='';return;}
     if(!values.length)throw new Error('Fayla yazılacaq ödəniş yoxdur');
     payWriteRows(sheet,values,nodes);
     await payDownload(x,sheet,'budce-'+td()+'.xlsx');
+    if(input)await payTplSave('budget',file);
   }catch(e){PAY.err=e.message;}
-  input.value='';render();
+  if(input)input.value='';render();
+}
+function payTplButton(kind,title,id,fn){
+  var saved=PAY.data.tpl['bank_tpl_'+kind],file='<input type="file" accept=".xlsx" id="'+id+'" style="display:none" onchange="'+fn+'(this)">';
+  if(!saved)return'<label class="btn btn-g btn-sm">⬇ '+title+' (ilk dəfə template seç)'+file+'</label>';
+  return'<span style="display:inline-flex;gap:6px;align-items:center"><button class="btn btn-g btn-sm" id="'+id+'-go" onclick="'+fn+'(null)">⬇ '+title+'</button><label style="font-size:12px;color:#777;text-decoration:underline;cursor:pointer">template-i dəyiş'+file+'</label></span>';
 }
 function payExportHtml(){
   var months=payPendingMonths();
   if(!months.length)return'';
   return '<div style="background:#fff;border:1px solid #1D9E75;border-radius:12px;padding:12px;margin-bottom:12px"><div class="slabel" style="margin-bottom:6px">BANK FAYLLARI · ödənilməmişlər növ üzrə cəmlənir</div>'
     +'<div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:8px;font-size:13px">'+months.map(function(m){return'<label><input type="checkbox" class="pay-exp" data-m="'+m+'"'+(PAY.expOff[m]?'':' checked')+' onchange="PAY.expOff[this.dataset.m]=!this.checked;render()"> '+payMonthName(m)+'</label>';}).join('')+'</div>'
-    +'<div style="display:flex;gap:8px;flex-wrap:wrap">'
-    +'<label class="btn btn-g btn-sm">⬇ Maaş faylı (template seç)<input type="file" accept=".xlsx" id="pay-salary-file" style="display:none" onchange="paySalaryFile(this)"></label>'
-    +'<label class="btn btn-g btn-sm">⬇ Büdcə faylı (template seç)<input type="file" accept=".xlsx" id="pay-budget-file" style="display:none" onchange="payBudgetFile(this)"></label></div></div>';
+    +'<div style="display:flex;gap:16px;flex-wrap:wrap;align-items:center">'
+    +payTplButton('salary','Maaş faylı','pay-salary-file','paySalaryFile')
+    +payTplButton('budget','Büdcə faylı','pay-budget-file','payBudgetFile')+'</div></div>';
 }
 
 // ---------- EKRAN ----------
