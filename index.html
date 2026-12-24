@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>Erge Pilates — payroll-v1.5</title>
+<title>Erge Pilates — payroll-v1.6</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#F4F6F4;color:#1a1a1a;min-height:100vh}
@@ -1812,7 +1812,7 @@ function render(){
     +'</div>';
   var _viewLabels={home:'Əsas səhifə',att:'Davamiyyət',cust:'Müştərilər',admin:'Admin',report:'Hesabat',kassa:'Kassa',leads:'CRM / Lead',bron:'Qrup Yerləri',clientRequests:'Müraciətlər',payroll:'Ödənişlər'};
   var h='<a class="skip-link" href="#main-content">Əsas məzmuna keç</a><header class="topbar">'
-    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">payroll-v1.5</small></div>'
+    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">payroll-v1.6</small></div>'
     +'<button id="app-menu-toggle" class="menu-toggle" aria-controls="app-nav" aria-expanded="'+!!S.uiNavOpen+'" onclick="uiToggleMenu()">'
     +'<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>'
     +'<span class="menu-view-label">'+escHtml(_viewLabels[S.view]||'Menyu')+'</span><span class="menu-caption">Menyu</span></button>'
@@ -9957,7 +9957,7 @@ function rTxnRows(txnList, acctMap){
     var bg=i%2===0?'#fff':'#fafcfa';
     var amtColor=t.type==='income'?'#1D9E75':t.type==='expense'?'#C62828':'#1565C0';
     var amtSign=t.type==='income'?'+':t.type==='expense'?'-':'⇄';
-    var acctName=t.type==='transfer'?(acctMap[t.account_id]||'?')+' → '+(acctMap[t.to_account_id]||'?'):(acctMap[t.account_id]||'?');
+    var acctName=t.type==='transfer'?(acctMap[t.account_id]||'?')+' → '+(acctMap[t.to_account_id]||'?'):(t.account_id?(acctMap[t.account_id]||'?'):'seçilməyib');
     h+='<div style="display:grid;grid-template-columns:'+cols+';padding:9px 14px;background:'+bg+';border-top:'+(i?'1px solid #f0f0f0':'none')+';font-size:13px;align-items:center">'
       +'<div style="color:#888;font-size:12px">'+fmt(t.date)+'</div>'
       +'<div><div style="font-weight:500">'+(t.description||t.category)+'</div>'
@@ -11147,6 +11147,7 @@ function rModalEditTxn(){
       if(a.id===txn.account_id)currentAcctIncluded=true;
     }
   }
+  if(txn.status==='pending'&&!txn.account_id)acctOpts='<option value="" selected>— ödəyəndə seçiləcək —</option>'+acctOpts;
   // Legacy compatibility: if existing account_id is outside policy list, still show it as selected
   if(!currentAcctIncluded&&txn.account_id){
     var legacyName=txn.account_id;
@@ -11184,10 +11185,11 @@ async function submitEditTxn(){
   var cat=document.getElementById('et-cat').value;
   var date=document.getElementById('et-date').value;
   var amount=parseFloat(document.getElementById('et-amount').value)||0;
-  var acctId=document.getElementById('et-acct').value;
+  var acctId=document.getElementById('et-acct').value||null;
   var desc=document.getElementById('et-desc').value;
   var status=document.getElementById('et-status')?document.getElementById('et-status').value:'posted';
-  if(!cat||!date||!amount||!acctId)return;
+  if(!cat||!date||!amount)return;
+  if(!acctId&&status!=='pending'){alert('Hesab seçin');return;}
   // staff-payroll-link-v1: payroll category requires staff
   var etStaffSel=document.getElementById('et-staff');
   var etStaffId=etStaffSel?etStaffSel.value:'';
@@ -15035,7 +15037,7 @@ async function payApprove(){
   var txns=[],obs=[],by=S.currentUser?visibleUsername(S.currentUser):'';
   lines.forEach(function(l,i){
     var id='PR-'+c.month+'-'+String(last+i+1).padStart(3,'0');
-    txns.push({id:id,date:l.due,category:payCategory(l.comp),description:l.label,amount:l.amount,account_id:l.comp==='rest'?'ACC001':'ACC003',
+    txns.push({id:id,date:l.due,category:payCategory(l.comp),description:l.label,amount:l.amount,account_id:l.comp==='rest'?null:'ACC003',
       staff_member_id:l.staff_member_id||null,staff_member_name:l.staff_member_name||null,staff_role:l.staff_role||null,created_by_name:by});
     l.parts.forEach(function(p,j){if(p.amount>0)obs.push({id:id+'-'+(j+1),employee_id:p.employee_id,component:l.comp,amount:p.amount,due_date:l.due,txn_id:id});});
   });
