@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>Erge Pilates — payroll-v1.7</title>
+<title>Erge Pilates — payroll-v1.8</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#F4F6F4;color:#1a1a1a;min-height:100vh}
@@ -1812,7 +1812,7 @@ function render(){
     +'</div>';
   var _viewLabels={home:'Əsas səhifə',att:'Davamiyyət',cust:'Müştərilər',admin:'Admin',report:'Hesabat',kassa:'Kassa',leads:'CRM / Lead',bron:'Qrup Yerləri',clientRequests:'Müraciətlər',payroll:'Ödənişlər'};
   var h='<a class="skip-link" href="#main-content">Əsas məzmuna keç</a><header class="topbar">'
-    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">payroll-v1.7</small></div>'
+    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">payroll-v1.8</small></div>'
     +'<button id="app-menu-toggle" class="menu-toggle" aria-controls="app-nav" aria-expanded="'+!!S.uiNavOpen+'" onclick="uiToggleMenu()">'
     +'<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>'
     +'<span class="menu-view-label">'+escHtml(_viewLabels[S.view]||'Menyu')+'</span><span class="menu-caption">Menyu</span></button>'
@@ -15169,6 +15169,10 @@ function payCellText(c,strings){
 }
 function payDataRows(sheet){return Array.from(sheet.doc.getElementsByTagName('row')).filter(function(r){return+r.getAttribute('r')>1;});}
 function payRowCells(row,strings){var o={};Array.from(row.getElementsByTagName('c')).forEach(function(c){o[payColOf(c.getAttribute('r'))]=payCellText(c,strings);});return o;}
+// Bank template-i yalnız ingilis hərfi, rəqəm və boşluq qəbul edir.
+function payBankText(s){
+  return String(s==null?'':s).replace(/ə/g,'e').replace(/Ə/g,'E').replace(/ı/g,'i').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^A-Za-z0-9]+/g,' ').trim();
+}
 // Sətirləri 2-dən yenidən yazır. values: [{A:'..',C:12.5}], protos: stil üçün nümunə sətirlər.
 function payWriteRows(sheet,values,protos){
   var doc=sheet.doc,data=doc.getElementsByTagName('sheetData')[0],ns=data.namespaceURI;
@@ -15181,7 +15185,7 @@ function payWriteRows(sheet,values,protos){
       var c=doc.createElementNS(ns,'c');c.setAttribute('r',col+n);
       if(st[col])c.setAttribute('s',st[col]);
       if(typeof val[col]==='number'){var v=doc.createElementNS(ns,'v');v.textContent=String(val[col]);c.appendChild(v);}
-      else{c.setAttribute('t','inlineStr');var is=doc.createElementNS(ns,'is'),t=doc.createElementNS(ns,'t');t.textContent=val[col];is.appendChild(t);c.appendChild(is);}
+      else{c.setAttribute('t','inlineStr');var is=doc.createElementNS(ns,'is'),t=doc.createElementNS(ns,'t');t.textContent=payBankText(val[col]);is.appendChild(t);c.appendChild(is);}
       row.appendChild(c);
     });
     data.appendChild(row);
@@ -15199,7 +15203,7 @@ async function payDownload(x,keep,name){
   a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(url);},1000);
 }
 // Büdcə təsnifat kodları (istifadəçinin qaydası, 24.12.2026). Hesab nömrələri template faylından götürülür.
-var PAY_CODES={income_tax:111111,dsmf_er:121112,dsmf_emp:121212,sp_dsmf:121380,unemp_er:123100,unemp_emp:123200,its_er:124110,its_emp:124210,sp_its:124300};
+var PAY_CODES={income_tax:111111,dsmf_er:121112,dsmf_emp:121212,sp_dsmf:121380,unemp_er:123100,unemp_emp:123200,its_er:124110,its_emp:124210,sp_its:124300,rent_tax:111254,simplified:114327,sp_simplified:114327};
 // Kassada hələ ödənilməmiş öhdəliklər (bütün aylar üzrə, ay seçimi ilə)
 function payPending(filter){
   var open={};PAY.data.txns.forEach(function(t){if(t.status==='pending')open[t.id]=true;});
@@ -15254,12 +15258,15 @@ async function payBudgetFile(input){
     payDataRows(sheet).forEach(function(r){var c=payRowCells(r,x.strings),g=String(c.D||'').slice(0,3);if(c.A&&c.B&&g&&!protos[g])protos[g]={node:r,c:c};});
     var list=payExportList(function(o){return o.component in PAY_PURPOSE;});
     if(!list.length)throw new Error('Ödənilməmiş büdcə ödənişi yoxdur');
-    var by={};list.forEach(function(o){(by[o.component]=by[o.component]||[]).push(o);});
+    var by={};list.forEach(function(o){var k=PAY_CODES[o.component]||o.component;(by[k]=by[k]||[]).push(o);});
     var values=[],nodes=[],skipped=[];
-    Object.keys(by).sort(function(a,b){return(PAY_CODES[a]||0)-(PAY_CODES[b]||0);}).forEach(function(k){
-      var sum=payR(by[k].reduce(function(a,o){return a+Number(o.amount);},0)),code=PAY_CODES[k],p=code&&protos[String(code).slice(0,3)];
-      if(!p){skipped.push(PAY_COMP[k]+': '+payM(sum)+(code?' (template-də '+String(code).slice(0,3)+' qrupu yoxdur)':' (kodu yazılmayıb)'));return;}
-      values.push({A:p.c.A,B:p.c.B,C:Number(p.c.C),D:code,E:sum,F:p.c.F||'Xeyr',I:payMonthsText(by[k])+' '+PAY_PURPOSE[k]});
+    Object.keys(by).sort().forEach(function(k){
+      var comp=by[k][0].component,sum=payR(by[k].reduce(function(a,o){return a+Number(o.amount);},0)),code=PAY_CODES[comp];
+      var p=code&&protos[String(code).slice(0,3)];
+      // Vergilər (111, 114) eyni xəzinə hesabına (Milli Gəlirlər Baş İdarəsi) gedir: ayrıca sətir yoxdursa, gəlir vergisi sətrindən götürülür
+      if(!p&&code&&String(code).slice(0,2)==='11')p=protos['111'];
+      if(!p){skipped.push(PAY_COMP[comp]+': '+payM(sum)+(code?' (template-də '+String(code).slice(0,3)+' qrupu yoxdur)':' (kodu yazılmayıb)'));return;}
+      values.push({A:p.c.A,B:p.c.B,C:Number(p.c.C),D:code,E:sum,F:p.c.F||'Xeyr',I:payMonthsText(by[k])+' '+PAY_PURPOSE[comp]});
       nodes.push(p.node);
     });
     if(skipped.length&&!confirm('Bu ödənişlər fayla DÜŞMƏYƏCƏK, ayrıca ödəyin:\n'+skipped.join('\n')+'\n\nDavam edilsin?')){input.value='';return;}
