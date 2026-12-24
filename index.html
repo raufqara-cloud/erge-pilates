@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>Erge Pilates — payroll-v1.3</title>
+<title>Erge Pilates — payroll-v1.4</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#F4F6F4;color:#1a1a1a;min-height:100vh}
@@ -1812,7 +1812,7 @@ function render(){
     +'</div>';
   var _viewLabels={home:'Əsas səhifə',att:'Davamiyyət',cust:'Müştərilər',admin:'Admin',report:'Hesabat',kassa:'Kassa',leads:'CRM / Lead',bron:'Qrup Yerləri',clientRequests:'Müraciətlər',payroll:'Ödənişlər'};
   var h='<a class="skip-link" href="#main-content">Əsas məzmuna keç</a><header class="topbar">'
-    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">payroll-v1.3</small></div>'
+    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">payroll-v1.4</small></div>'
     +'<button id="app-menu-toggle" class="menu-toggle" aria-controls="app-nav" aria-expanded="'+!!S.uiNavOpen+'" onclick="uiToggleMenu()">'
     +'<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>'
     +'<span class="menu-view-label">'+escHtml(_viewLabels[S.view]||'Menyu')+'</span><span class="menu-caption">Menyu</span></button>'
@@ -14771,7 +14771,7 @@ var PAY_COMP={net:'Net maaş (bank)',rest:'Maaş qalığı',income_tax:'Gəlir v
   its_emp:'Tibbi sığorta işçi',its_er:'Tibbi sığorta işəgötürən',unemp_emp:'İşsizlik işçi',unemp_er:'İşsizlik işəgötürən',
   sp_simplified:'Sahibkar: sadələşmiş vergi',sp_dsmf:'Sahibkar: DSMF',sp_its:'Sahibkar: tibbi sığorta',
   bank_fee:'Bank komissiyası',rent_tax:'İcarə vergisi',simplified:'Sadələşmiş vergi'};
-var PAY={token:null,owner:null,tab:'month',data:null,loading:false,month:null,calc:null,editEmp:null,budget:null,err:''};
+var PAY={skip:{},token:null,owner:null,tab:'month',data:null,loading:false,month:null,calc:null,editEmp:null,budget:null,err:''};
 
 function payR(x){return Math.round((Number(x)||0)*100+1e-7)/100;}
 function payM(x){return payR(x).toFixed(2);}
@@ -14955,7 +14955,8 @@ function payBuild(month,trainer,declared){
       if(!history){problems.push(e.full_name+': razılaşdırılmış məbləğ yazılmayıb');return;}
       base=payR(c.net-vacNet);source='yalnız rəsmi net (razılaşdırılmış yoxdur)';
     }
-    var total=payR(base+vacNet),min=t.min_total===null||t.min_total===undefined?0:Number(t.min_total);
+    // Trenerin məbləği hesabatdır: məzuniyyət neti onun içindədir, üstünə gəlmir
+    var total=inst?payR(vac.pay?Math.max(base,c.net):base):payR(base+vacNet),min=t.min_total===null||t.min_total===undefined?0:Number(t.min_total);
     if(min>total){total=min;source='minimum '+payM(min);}
     c.rest=payR(total-c.net);
     if(c.rest<0)(history?notes:problems).push(e.full_name+': rəsmi net ('+payM(c.net)+') ümumi məbləğdən ('+payM(total)+') çoxdur');
@@ -14987,7 +14988,7 @@ async function payCalculate(){
     await payFetch('payroll_declared?on_conflict=month',{method:'POST',prefer:'resolution=merge-duplicates,return=minimal',body:{month:month,revenue:declared.revenue,rent:declared.rent}});
     PAY.data.declared=PAY.data.declared.filter(function(d){return d.month!==month;}).concat([{month:month,revenue:declared.revenue,rent:declared.rent}]);
     PAY.last={trainer:trainer,declared:declared};
-    PAY.calc=payBuild(month,trainer,declared);
+    PAY.calc=payBuild(month,trainer,declared);PAY.skip={};
   }catch(e){PAY.err=e.message;}
   PAY.loading=false;render();
 }
@@ -14998,15 +14999,31 @@ function payCategory(comp){
   if(comp==='bank_fee')return'Bank komissiya';
   return'Əmək haqqı (icbari)';
 }
+function payLineKey(l){return l.comp+(l.comp==='net'||l.comp==='rest'?'|'+l.parts[0].employee_id:'');}
+// Bu hesablamadan Kassaya hələ yazıla bilən sətirlər
+function payOpenLines(c){
+  if(c.history&&c.month<PAY_TAX_START)return[];
+  var done={};
+  PAY.data.obs.forEach(function(o){if(o.month===c.month)done[o.component+(o.component==='net'||o.component==='rest'?'|'+o.employee_id:'')]=true;});
+  return(c.history?payTaxLines(c):c.lines).filter(function(l){return!done[payLineKey(l)];});
+}
+function paySelected(c){return payOpenLines(c).filter(function(l){return!PAY.skip[payLineKey(l)];});}
+function payToggle(key,on){PAY.skip[key]=!on;render();}
+function payToggleAll(on){
+  var run=PAY.data.runs.find(function(r){return r.month===PAY.month;}),c=run?run.snapshot:PAY.calc;
+  payOpenLines(c).forEach(function(l){PAY.skip[payLineKey(l)]=!on;});render();
+}
 async function payApprove(){
-  var c=PAY.calc;
-  if(!c||c.problems.length||PAY.loading||(c.history&&c.month<PAY_TAX_START))return;
-  if(c.history){var tl=payTaxLines(c);c=Object.assign({},c,{lines:tl,tax_only:true,total:payR(tl.reduce(function(a,l){return a+l.amount;},0))});}
-  if(!c.lines.length)return;
-  if(!confirm(payMonthName(c.month)+(c.tax_only?' üçün yalnız icbari ödənişlər yazılsın?':' təsdiqlənsin?')+'\nKassaya '+c.lines.length+' gözləyən sətir yazılacaq, cəmi '+payM(c.total)+' AZN.'))return;
+  var run=PAY.data.runs.find(function(r){return r.month===PAY.month;}),c=run?run.snapshot:PAY.calc;
+  if(!c||c.problems.length||PAY.loading)return;
+  var lines=paySelected(c);
+  if(!lines.length)return;
+  var total=payR(lines.reduce(function(a,l){return a+l.amount;},0));
+  if(!confirm(payMonthName(c.month)+': seçilən '+lines.length+' sətir Kassaya "gözləyir" kimi yazılsın?\nCəmi '+payM(total)+' AZN.'))return;
+  var last=0;PAY.data.obs.forEach(function(o){if(o.month===c.month)last=Math.max(last,+String(o.txn_id).split('-')[3]||0);});
   var txns=[],obs=[],by=S.currentUser?visibleUsername(S.currentUser):'';
-  c.lines.forEach(function(l,i){
-    var id='PR-'+c.month+'-'+String(i+1).padStart(3,'0');
+  lines.forEach(function(l,i){
+    var id='PR-'+c.month+'-'+String(last+i+1).padStart(3,'0');
     txns.push({id:id,date:l.due,category:payCategory(l.comp),description:l.label,amount:l.amount,account_id:l.comp==='rest'?'ACC001':'ACC003',
       staff_member_id:l.staff_member_id||null,staff_member_name:l.staff_member_name||null,staff_role:l.staff_role||null,created_by_name:by});
     l.parts.forEach(function(p,j){if(p.amount>0)obs.push({id:id+'-'+(j+1),employee_id:p.employee_id,component:l.comp,amount:p.amount,due_date:l.due,txn_id:id});});
@@ -15014,7 +15031,7 @@ async function payApprove(){
   PAY.loading=true;PAY.err='';render();
   try{
     await payFetch('rpc/payroll_approve',{method:'POST',body:{p_month:c.month,p_snapshot:c,p_obligations:obs,p_txns:txns}});
-    PAY.calc=null;S.kassaData=null;pulseCrossTabKassaSync();await payLoad();
+    PAY.calc=null;PAY.skip={};S.kassaData=null;pulseCrossTabKassaSync();await payLoad();
   }catch(e){PAY.err=e.message;PAY.loading=false;render();}
 }
 async function payCancel(){
@@ -15261,17 +15278,32 @@ function payTable(head,rows){
     +rows.map(function(r){return'<tr>'+r.map(function(c,i){return'<td style="text-align:'+(i?'right':'left')+';padding:8px 10px;border-top:1px solid #f0f0f0">'+c+'</td>';}).join('')+'</tr>';}).join('')
     +'</tbody></table></div>';
 }
-function payCalcHtml(c){
+function payLinesHtml(c){
+  var open=payOpenLines(c),keys=open.map(payLineKey),sel=paySelected(c);
   var h='';
-  if(c.rows.length)h+=payTable(['İşçi','Ümumi','Rəsmi gross','Net (bank)','Qalıq','Vergi və haqlar','Cəmi xərc'],c.rows.map(function(r){
+  if(open.length)h+='<label style="display:flex;gap:8px;font-size:13px;margin-bottom:6px"><input type="checkbox" id="pay-all"'+(sel.length===open.length?' checked':'')+' onchange="payToggleAll(this.checked)"> Hamısını seç</label>';
+  h+=payTable(['Sətir','Son tarix','Məbləğ'],c.lines.map(function(l){
+    var k=payLineKey(l),label=escHtml(l.label);
+    if(keys.indexOf(k)>=0)label='<label style="display:flex;gap:8px"><input type="checkbox" class="pay-line" data-key="'+escHtml(k)+'"'+(PAY.skip[k]?'':' checked')+' onchange="payToggle(this.dataset.key,this.checked)"><span>'+label+'</span></label>';
+    else{var done=PAY.data.obs.some(function(o){return o.month===c.month&&o.component===l.comp&&(k===l.comp||o.employee_id===l.parts[0].employee_id);});label+=' <span style="color:#888;font-size:11px">'+(done?'✔ yazılıb':'yalnız hesablama')+'</span>';}
+    return[label,fmt(l.due),payM(l.amount)];
+  }));
+  if(sel.length&&!c.problems.length)h+='<button class="btn btn-g" id="pay-write" style="margin-bottom:10px" onclick="payApprove()">✔ Seçilənləri Kassaya yaz · '+sel.length+' sətir, '+payM(sel.reduce(function(a,l){return a+l.amount;},0))+' ₼</button>';
+  return h;
+}
+function payCalcHtml(c,pick){
+  var h='';
+  if(c.rows.length)h+=payTable(['İşçi','Ümumi','Hesablanan gross','Net (bank)','Qalıq','Vergi və haqlar','Cəmi xərc'],c.rows.map(function(r){
     var tax=Object.values(r.tax).reduce(function(a,b){return a+b;},0);
     var why='<details><summary style="cursor:pointer"><b>'+escHtml(r.name)+'</b></summary><div style="font-size:11px;color:#666;margin-top:4px">'
       +PAY_KINDS[r.kind]+' · '+fmt(r.terms_from)+' tarixindən'+(r.note?' · '+escHtml(r.note):'')+(r.work?'<br>İşlənmiş iş günü: '+r.work[0]+' / '+r.work[1]+' (müqavilə gross '+payM(r.contract)+')':'')+((r.vacation||[]).length?'<br>Məzuniyyət: '+r.vacation.map(escHtml).join('<br>'):'')+(r.unpaid?'<br>Ödənişsiz məzuniyyət: '+r.unpaid+' gün':'')+'<br>Ümumi məbləğ: '+r.source+'<br>Dərəcələr: '+fmt(c.rates_from)+'<br>'
       +Object.keys(r.tax).map(function(k){return PAY_COMP[k]+': '+payM(r.tax[k]);}).join('<br>')+'</div></details>';
-    return[why,payM(r.total),payM(r.gross),payM(r.net),payM(r.rest),payM(tax),'<b>'+payM(r.cost)+'</b>'];
+    var g=payM(r.gross);
+    if(r.contract!==undefined&&Math.abs(r.contract-r.gross)>0.001)g+='<div style="font-size:11px;color:#888">müqavilə '+payM(r.contract)+(r.override!==null&&r.override!==undefined?' · əl ilə':(r.work?' · '+r.work[0]+'/'+r.work[1]+' gün':'')+(r.vac_pay?' + məz. '+payM(r.vac_pay):''))+'</div>';
+    return[why,payM(r.total),g,payM(r.net),payM(r.rest),payM(tax),'<b>'+payM(r.cost)+'</b>'];
   }));
-  h+='<div class="slabel" style="margin-bottom:6px">'+(c.history?'HESABLAMA SƏTİRLƏRİ (Kassaya yazılmır)':'KASSAYA YAZILACAQ SƏTİRLƏR')+' · '+payM(c.total)+' ₼</div>';
-  h+=payTable(['Sətir','Son tarix','Məbləğ'],c.lines.map(function(l){return[escHtml(l.label),fmt(l.due),payM(l.amount)];}));
+  h+='<div class="slabel" style="margin-bottom:6px">'+(pick?'SƏTİRLƏR (işarəli olanlar Kassaya yazılacaq)':'HESABLAMA SƏTİRLƏRİ')+' · '+payM(c.total)+' ₼</div>';
+  h+=pick?payLinesHtml(c):payTable(['Sətir','Son tarix','Məbləğ'],c.lines.map(function(l){return[escHtml(l.label),fmt(l.due),payM(l.amount)];}));
   return h;
 }
 function payMonthTab(){
@@ -15305,6 +15337,7 @@ function payMonthTab(){
       });
       h+='<button class="btn btn-g btn-sm" onclick="payBudgetBuild()">Faylı yarat</button></div>';
     }
+    if(payOpenLines(run.snapshot).length)h+='<div class="slabel" style="margin-bottom:6px">YAZILMAYAN SƏTİRLƏR (sonradan əlavə edə bilərsiniz)</div>'+payLinesHtml(run.snapshot);
     h+='<details><summary style="cursor:pointer;margin-bottom:8px">Hesablama izahı (təsdiq anındakı)</summary>'+payCalcHtml(run.snapshot)+'</details>';
     return h;
   }
@@ -15325,13 +15358,8 @@ function payMonthTab(){
       if(lab.length)h+='<div style="background:#fff;border:1px solid #eaeaea;border-radius:12px;padding:12px;margin-bottom:12px"><div class="slabel" style="margin-bottom:6px">FAKTİKİ RƏSMİ GROSS (mühasibin rəqəmi fərqlidirsə yazın)</div>'
         +lab.map(function(r){return'<div class="fg"><label class="fl">'+escHtml(r.name)+'</label><input class="fi pay-gross" type="number" min="0" step="0.01" data-emp="'+r.id+'" value="'+r.gross+'" onchange="paySetGross(\''+r.id+'\',this.value)"></div>';}).join('')+'</div>';
     }
-    h+=payCalcHtml(c);
-    if(c.history){
-      if(!c.problems.length&&c.rows.length)h+='<button class="btn btn-gray" onclick="payHistorySave()">Yalnız hesablama kimi saxla</button>';
-      var tl=payTaxLines(c);
-      if(!c.problems.length&&c.month>=PAY_TAX_START&&tl.length)h+=' <button class="btn btn-g" onclick="payApprove()">Yalnız icbari ödənişləri Kassaya yaz · '+payM(tl.reduce(function(a,l){return a+l.amount;},0))+' ₼</button>';
-    }
-    else if(!c.problems.length&&c.lines.length)h+='<button class="btn btn-g" onclick="payApprove()">✔ Təsdiqlə və Kassaya "gözləyir" kimi yaz</button>';
+    h+=payCalcHtml(c,true);
+    if(c.history&&!c.problems.length&&c.rows.length)h+='<button class="btn btn-gray" onclick="payHistorySave()">Yalnız hesablama kimi saxla</button>';
     h+='</div>';
   }
   return h;
