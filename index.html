@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>Erge Pilates — payroll-v1.11</title>
+<title>Erge Pilates — payroll-v1.12</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#F4F6F4;color:#1a1a1a;min-height:100vh}
@@ -1812,7 +1812,7 @@ function render(){
     +'</div>';
   var _viewLabels={home:'Əsas səhifə',att:'Davamiyyət',cust:'Müştərilər',admin:'Admin',report:'Hesabat',kassa:'Kassa',leads:'CRM / Lead',bron:'Qrup Yerləri',clientRequests:'Müraciətlər',payroll:'Ödənişlər'};
   var h='<a class="skip-link" href="#main-content">Əsas məzmuna keç</a><header class="topbar">'
-    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">payroll-v1.11</small></div>'
+    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">payroll-v1.12</small></div>'
     +'<button id="app-menu-toggle" class="menu-toggle" aria-controls="app-nav" aria-expanded="'+!!S.uiNavOpen+'" onclick="uiToggleMenu()">'
     +'<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>'
     +'<span class="menu-view-label">'+escHtml(_viewLabels[S.view]||'Menyu')+'</span><span class="menu-caption">Menyu</span></button>'
@@ -10648,7 +10648,7 @@ var AUD_SECTIONS=[
   ['booking','Bron','📅',['booking']],['waitlist','Gözləmə siyahısı','⏳',['waitlist']],
   ['lead','Lead','📞',['lead']],['program','Proqram','📋',['program']],
   ['instructor','Təlimatçı','🧘',['instructor']],['staff_member','İşçi','🪪',['staff_member']],
-  ['app_user','İstifadəçi hesabı','🔑',['app_user']]
+  ['app_user','İstifadəçi hesabı','🔑',['app_user']],['payroll','Ödənişlər','💳',['payroll']]
 ];
 var AUD_ACTIONS={
   create:'Əlavə edildi',edit:'Dəyişdirildi',update:'Dəyişdirildi',delete:'Silindi',cancel:'Ləğv edildi',
@@ -14783,6 +14783,16 @@ function payMonthEnd(m){return new Date(Date.UTC(+m.slice(0,4),+m.slice(5,7),0))
 function payDefaultMonth(){var d=td().slice(0,7),y=+d.slice(0,4),n=+d.slice(5,7)-1;if(!n){n=12;y--;}return y+'-'+String(n).padStart(2,'0');}
 
 // ---------- API ----------
+// Ümumi Audit Log hamıya açıqdır, ona görə ora yalnız "nə edildi" yazılır; dəyərlər bağlı payroll_audit jurnalındadır (baza trigger-i).
+var PAY_AUDIT_NAMES={payroll_employees:'İşçi kartı',payroll_terms:'Müqavilə şərti',payroll_config:'Tənzimləmə',payroll_declared:'Bəyan edilən məbləğ',
+  payroll_vacations:'Məzuniyyət',payroll_history:'Keçmiş ayın hesablaması','rpc/payroll_approve':'Ay Kassaya yazıldı','rpc/payroll_cancel':'Ayın təsdiqi ləğv edildi'};
+function payAuditNote(path,method,body){
+  var t=path.split('?')[0],name=PAY_AUDIT_NAMES[t];
+  if(!name||method==='GET')return;
+  var month=body&&body.p_month;
+  PAY.audit=null;
+  logAudit('payroll',t,month?(t==='rpc/payroll_cancel'?'cancel':'create'):method==='PATCH'?'edit':method==='DELETE'?'delete':'create','Ödənişlər: '+name+(month?' ('+month+')':''),null,null);
+}
 async function payFetch(path,opt){
   opt=opt||{};
   if(!PAY.token)throw new Error('Giriş tələb olunur');
@@ -14792,6 +14802,7 @@ async function payFetch(path,opt){
   if(r.status===401){payLogout();throw new Error('Giriş müddəti bitib, yenidən daxil olun');}
   var text=await r.text();
   if(!r.ok){var msg=text;try{msg=JSON.parse(text).message||text;}catch(e){}throw new Error(msg);}
+  payAuditNote(path,opt.method||'GET',opt.body);
   return text?JSON.parse(text):null;
 }
 async function payLogin(){
@@ -14807,7 +14818,7 @@ async function payLogin(){
     await payLoad();
   }catch(e){PAY.err=e.message;render();}
 }
-function payLogout(){PAY.token=null;PAY.owner=null;PAY.data=null;PAY.calc=null;PAY.editEmp=null;PAY.imp=null;render();}
+function payLogout(){PAY.token=null;PAY.owner=null;PAY.data=null;PAY.calc=null;PAY.editEmp=null;PAY.imp=null;PAY.audit=null;render();}
 async function payLoad(){
   PAY.loading=true;render();
   try{
@@ -15481,8 +15492,41 @@ function rPayroll(){
     +'<button class="btn btn-g" onclick="payLogin()">Daxil ol</button></div>';
   if(PAY.loading||!PAY.data)return h+'<div class="empty"><span class="spin"></span> Yüklənir...</div>';
   if(!S.kassaData&&!S.kassaLoading&&!refreshErrors.kassa)fetchKassa().then(function(){if(S.view==='payroll')render();});
-  h+='<div class="tab-row">'+[['month','Ayın hesablanması'],['emps','İşçilər'],['vac','Məzuniyyət'],['settings','Dərəcələr']].map(function(t){return'<button class="tab '+(PAY.tab===t[0]?'active':'')+'" onclick="PAY.tab=\''+t[0]+'\';PAY.err=\'\';render()">'+t[1]+'</button>';}).join('')+'</div>';
-  return h+(PAY.tab==='emps'?payEmployeesTab():PAY.tab==='vac'?payVacationTab():PAY.tab==='settings'?paySettingsTab():payMonthTab());
+  h+='<div class="tab-row">'+[['month','Ayın hesablanması'],['emps','İşçilər'],['vac','Məzuniyyət'],['settings','Dərəcələr'],['hist','Tarixçə']].map(function(t){return'<button class="tab '+(PAY.tab===t[0]?'active':'')+'" onclick="PAY.tab=\''+t[0]+'\';PAY.err=\'\';render()">'+t[1]+'</button>';}).join('')+'</div>';
+  return h+(PAY.tab==='emps'?payEmployeesTab():PAY.tab==='vac'?payVacationTab():PAY.tab==='settings'?paySettingsTab():PAY.tab==='hist'?payAuditTab():payMonthTab());
+}
+
+var PAY_AUDIT_FIELDS={full_name:'Ad',iban:'Hesab',last_month:'Son hesablama ayı',valid_from:'Qüvvədə',kind:'Növ',official_gross:'Rəsmi qross',agreed_total:'Razılaşdırılmış',min_total:'Minimum',note:'Qeyd',
+  value:'Dəyər',key:'Açar',month:'Ay',revenue:'Bəyan gəlir',rent:'Bəyan icarə',date_from:'Başlanğıc',date_to:'Son',days:'Gün',cancelled:'Ləğv',pay_vacation:'Ödənişli',employee_id:'İşçi',staff_member_id:'Staff',user_id:'İstifadəçi'};
+var PAY_AUDIT_ACTS={insert:'Əlavə',update:'Dəyişiklik',delete:'Silinmə'};
+async function payAuditLoad(){
+  if(PAY.auditBusy)return;PAY.auditBusy=true;
+  try{PAY.audit=await payFetch('payroll_audit?table_name=neq.payroll_obligations&order=id.desc&limit=200');}
+  catch(e){PAY.audit=[];PAY.err=e.message;}
+  PAY.auditBusy=false;render();
+}
+function payAuditValue(k,v){
+  if(v===null||v===undefined||v==='')return'—';
+  if(k==='employee_id'){var e=PAY.data.emps.find(function(m){return m.id===v;});if(e)return e.full_name;}
+  return typeof v==='object'?JSON.stringify(v):String(v);
+}
+function payAuditTab(){
+  if(!PAY.audit){payAuditLoad();return'<div class="al al-b">Yüklənir...</div>';}
+  if(!PAY.audit.length)return'<div class="al al-b">Hələ dəyişiklik yazılmayıb. Jurnal qurulduğu gündən yazılır.</div>';
+  var tables={payroll_runs:'Ayın təsdiqi',payroll_admins:'Ödəniş admini'};
+  return payTable(['Vaxt / kim','Nə','Dəyişiklik'],PAY.audit.map(function(a){
+    var n=a.new_value||{},o=a.old_value||{},cur=a.new_value||a.old_value||{};
+    var emp=cur.employee_id||(a.table_name==='payroll_employees'?cur.id:null);
+    var subject=emp?payAuditValue('employee_id',emp):(cur.month?payMonthName(cur.month):cur.key||'');
+    var keys=Object.keys(Object.assign({},o,n)).filter(function(k){
+      if(['id','snapshot','created_at','created_by','updated_at'].indexOf(k)>=0)return false;
+      return a.action==='update'?JSON.stringify(o[k])!==JSON.stringify(n[k]):cur[k]!==null&&cur[k]!=='';
+    });
+    var diff=keys.map(function(k){return'<div><b>'+escHtml(PAY_AUDIT_FIELDS[k]||k)+':</b> '+(a.action==='update'?escHtml(payAuditValue(k,o[k]))+' → ':'')+escHtml(payAuditValue(k,cur[k]))+'</div>';}).join('');
+    return[escHtml(new Date(a.at).toLocaleString('az-AZ',{timeZone:'Asia/Baku'}))+'<br><small>'+escHtml(a.user_email||'sistem')+'</small>',
+      escHtml((tables[a.table_name]||PAY_AUDIT_NAMES[a.table_name]||a.table_name)+' · '+(PAY_AUDIT_ACTS[a.action]||a.action))+(subject?'<br><small>'+escHtml(subject)+'</small>':''),
+      '<div style="font-size:12px;max-width:420px;overflow-wrap:anywhere">'+diff+'</div>'];
+  }));
 }
 // ---------- EXCEL-DƏN YÜKLƏMƏ (payroll-v1.1) ----------
 // Fayl yalnız brauzerdə oxunur və birbaşa qorunan cədvəllərə yazılır.
