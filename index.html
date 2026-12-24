@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>Erge Pilates — payroll-v1.9</title>
+<title>Erge Pilates — payroll-v1.10</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#F4F6F4;color:#1a1a1a;min-height:100vh}
@@ -1812,7 +1812,7 @@ function render(){
     +'</div>';
   var _viewLabels={home:'Əsas səhifə',att:'Davamiyyət',cust:'Müştərilər',admin:'Admin',report:'Hesabat',kassa:'Kassa',leads:'CRM / Lead',bron:'Qrup Yerləri',clientRequests:'Müraciətlər',payroll:'Ödənişlər'};
   var h='<a class="skip-link" href="#main-content">Əsas məzmuna keç</a><header class="topbar">'
-    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">payroll-v1.9</small></div>'
+    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">payroll-v1.10</small></div>'
     +'<button id="app-menu-toggle" class="menu-toggle" aria-controls="app-nav" aria-expanded="'+!!S.uiNavOpen+'" onclick="uiToggleMenu()">'
     +'<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>'
     +'<span class="menu-view-label">'+escHtml(_viewLabels[S.view]||'Menyu')+'</span><span class="menu-caption">Menyu</span></button>'
@@ -15265,6 +15265,10 @@ async function paySalaryFile(input){
 var PAY_PURPOSE={income_tax:'gelir vergisi',dsmf_emp:'DSMF',dsmf_er:'DSMF',its_emp:'icbari sigorta',its_er:'icbari sigorta',unemp_emp:'ishsiz sigorta',unemp_er:'ishsiz sigorta',
   sp_simplified:'sadelesdirilmish vergi',sp_dsmf:'DSMF',sp_its:'icbari sigorta',simplified:'sadelesdirilmish vergi',rent_tax:'icare vergisi'};
 // Büdcə faylı: hər kod üzrə bir sətir, seçilən ayların cəmi. Qurumun hesabı template-də eyni kod qrupunun (111, 121, 123, 124) sətrindən götürülür.
+function paySplit35(text){
+  var out=[''];payBankText(text).split(' ').forEach(function(w){var i=out.length-1,n=out[i]?out[i]+' '+w:w;if(n.length<=35)out[i]=n;else out.push(w);});
+  return out.slice(0,3);
+}
 async function payBudgetFile(input){
   if(input&&!input.files[0])return;
   PAY.err='';
@@ -15288,7 +15292,10 @@ async function payBudgetFile(input){
       // Vergilər (111, 114) eyni xəzinə hesabına (Milli Gəlirlər Baş İdarəsi) gedir: ayrıca sətir yoxdursa, gəlir vergisi sətrindən götürülür
       if(!p&&code&&String(code).slice(0,2)==='11')p=protos['111'];
       if(!p){skipped.push(PAY_COMP[comp]+': '+payM(sum)+(code?' (template-də '+String(code).slice(0,3)+' qrupu yoxdur)':' (kodu yazılmayıb)'));return;}
-      values.push({A:p.c.A,B:p.c.B,C:Number(p.c.C),D:code,E:sum,F:p.c.F||'Xeyr',I:payMonthsText(by[k])+' '+PAY_PURPOSE[comp]});
+      var v={A:p.c.A,B:p.c.B,C:Number(p.c.C),D:code,E:sum,F:p.c.F||'Xeyr'};
+      // Bankın limiti: təyinat xanası 35 simvol; uzun mətn 2-ci və 3-cü təyinat sütunlarına keçir
+      paySplit35(payMonthsText(by[k])+' '+PAY_PURPOSE[comp]).forEach(function(s,i){v['IJK'[i]]=s;});
+      values.push(v);
       nodes.push(p.node);
     });
     if(skipped.length&&!confirm('Bu ödənişlər fayla DÜŞMƏYƏCƏK, ayrıca ödəyin:\n'+skipped.join('\n')+'\n\nDavam edilsin?')){if(input)input.value='';return;}
