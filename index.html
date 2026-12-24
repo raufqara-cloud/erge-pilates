@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>Erge Pilates — business-rules-v1</title>
+<title>Erge Pilates — kassa-pending-v1</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#F4F6F4;color:#1a1a1a;min-height:100vh}
@@ -523,7 +523,7 @@ var TIMES=['08:00','09:00','10:00','11:00','12:00','13:00','14:00','15:00','16:0
 var D={programs:[],programVersions:null,instructors:[],customers:[],subscriptions:[],attendances:[],accounts:[],attFull:false};
 var S={uiNavOpen:false,view:'home',loading:true,saving:false,err:null,selCust:null,
   showAddCust:false,showAddSub:false,showAtt:false,showFreeze:false,showAlert:null,
-  attCust:null,freezeSub:null,editSub:null,showSingleAtt:false,singleCust:null,search:'',custTab:'all',attDate:null,singleAttDate:null,kassaTab:'txns',kassaData:null,kassaLoading:false,showAddTxn:false,editTxnId:null,selDate:null,selDateAtts:null,selDateLoading:false,reportMonth:null,reportData:null,reportLoading:false,selReportInst:null,editCust:null,custDetail:null,custDetailLoading:false,reportTab:'salary',izlemeData:null,izlemeLoading:false,selIzleme:null,showAddProg:false,editProg:null,bronData:null,bronLoading:false,selBronDay:null,selBronTime:null,selBronDate:null,showAddBron:false,bronSelDate:null,bronExceptions:null,custSection:null,homeSlot:null,bronSearch:'',showEditBronEx:false,editBronEx:null,
+  attCust:null,freezeSub:null,editSub:null,showSingleAtt:false,singleCust:null,search:'',custTab:'all',attDate:null,singleAttDate:null,kassaTab:'txns',kassaData:null,kassaLoading:false,showAddTxn:false,editTxnId:null,payTxnId:null,kassaPendingGrouped:true,kassaPendingOpen:{},selDate:null,selDateAtts:null,selDateLoading:false,reportMonth:null,reportData:null,reportLoading:false,selReportInst:null,editCust:null,custDetail:null,custDetailLoading:false,reportTab:'salary',izlemeData:null,izlemeLoading:false,selIzleme:null,showAddProg:false,editProg:null,bronData:null,bronLoading:false,selBronDay:null,selBronTime:null,selBronDate:null,showAddBron:false,bronSelDate:null,bronExceptions:null,custSection:null,homeSlot:null,bronSearch:'',showEditBronEx:false,editBronEx:null,
   bronSubTab:'today',bronSelTime:null,
   showTempAdd:false,tempAddSlot:null,
   showMarkAbsent:false,markAbsentBron:null,
@@ -1812,7 +1812,7 @@ function render(){
     +'</div>';
   var _viewLabels={home:'Əsas səhifə',att:'Davamiyyət',cust:'Müştərilər',admin:'Admin',report:'Hesabat',kassa:'Kassa',leads:'CRM / Lead',bron:'Qrup Yerləri',clientRequests:'Müraciətlər'};
   var h='<a class="skip-link" href="#main-content">Əsas məzmuna keç</a><header class="topbar">'
-    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">business-rules-v1</small></div>'
+    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">kassa-pending-v1</small></div>'
     +'<button id="app-menu-toggle" class="menu-toggle" aria-controls="app-nav" aria-expanded="'+!!S.uiNavOpen+'" onclick="uiToggleMenu()">'
     +'<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>'
     +'<span class="menu-view-label">'+escHtml(_viewLabels[S.view]||'Menyu')+'</span><span class="menu-caption">Menyu</span></button>'
@@ -9808,7 +9808,10 @@ function rKassa(){
   // Summary totals — hide faktiki/gozlenen panels for cashier (sensitive reconciliation data)
   if(canSeeSensitiveKassa()){
     var faktiki=(balances['ACC001']||0)+(balances['ACC002']||0)+(balances['ACC003']||0)+(balances['ACC004']||0);
-    var gozlenen=faktiki+(balances['ACC005']||0)+(balances['ACC006']||0)-(Math.abs(balances['ACC007']||0));
+    // kassa-pending-v1: gözləyən xərclər öhdəlikdir, faktiki balansa yox, yalnız gözlənilənə təsir edir
+    var provision=Math.abs(balances['ACC007']||0);
+    var due=kassaPendingSum(txns,'expense');
+    var gozlenen=faktiki+(balances['ACC005']||0)+(balances['ACC006']||0)-provision-due;
     h+='<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:16px">';
     h+='<div style="background:#E8F5EE;border:1.5px solid #1D9E75;border-radius:10px;padding:10px 14px;display:flex;align-items:center;justify-content:space-between">'
       +'<div><div style="font-size:11px;font-weight:600;color:#1D9E75">💰 FAKTİKİ NAĞD</div>'
@@ -9817,7 +9820,8 @@ function rKassa(){
       +'</div>';
     h+='<div style="background:#EFF6FF;border:1.5px solid #1565C0;border-radius:10px;padding:10px 14px;display:flex;align-items:center;justify-content:space-between">'
       +'<div><div style="font-size:11px;font-weight:600;color:#1565C0">📊 GÖZLƏNİLƏN</div>'
-      +'<div style="font-size:10px;color:#888">Faktiki+Alacaqlar−Vergi</div></div>'
+      +'<div style="font-size:10px;color:#888">Faktiki+Alacaqlar−Proviziya−Gözləyən</div>'
+      +'<div style="font-size:10px;color:#555;margin-top:2px">Proviziya: '+provision.toFixed(2)+' ₼ · Gözləyən: '+due.toFixed(2)+' ₼</div></div>'
       +'<div style="font-size:20px;font-weight:700;color:'+(gozlenen>=0?'#1565C0':'#C62828')+'">'+(gozlenen>=0?'':'-')+Math.abs(gozlenen).toFixed(0)+' ₼</div>'
       +'</div>';
     h+='</div>';
@@ -9844,15 +9848,106 @@ function rKassa(){
 
   if(S.showAddTxn)h+=rModalAddTxn();
   if(S.editTxnId)h+=rModalEditTxn();
+  if(S.payTxnId)h+=rModalPayTxn();
   if(S.showZClose)h+=rModalZClose(liveTxns,accounts,balances);
   return h;
 }
 
 
+function kassaPendingSum(txns,type){
+  var sum=0;
+  for(var i=0;i<txns.length;i++){
+    var t=txns[i];
+    if(t.status==='pending'&&t.type===type&&t.id.indexOf('IMP')!==0)sum+=parseFloat(t.amount||0);
+  }
+  return Math.round(sum*100)/100;
+}
+
+function rKassaPending(list,totalList,acctMap){
+  var grouped=S.kassaPendingGrouped!==false;
+  var shownExp=kassaPendingSum(list,'expense'),shownInc=kassaPendingSum(list,'income');
+  var count=list.length+(list.length!==totalList.length?' / '+totalList.length:'');
+  if(!kassaPendingExpanded()){
+    return '<button type="button" aria-expanded="false" onclick="toggleKassaPending()" style="display:flex;width:100%;justify-content:space-between;align-items:center;gap:8px;border:1.5px solid #F0B27A;background:#FFF8F0;border-radius:12px;padding:10px 12px;margin-bottom:12px;cursor:pointer;font-size:13px;font-family:inherit">'
+      +'<span style="font-weight:700;color:#E65100">▶ ⏳ GÖZLƏYƏN ('+count+')</span>'
+      +'<b>'+shownExp.toFixed(2)+' ₼</b></button>';
+  }
+  var h='<div style="border:1.5px solid #F0B27A;background:#FFF8F0;border-radius:12px;padding:10px 12px;margin-bottom:16px">'
+    +'<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">'
+    +'<div><button type="button" aria-expanded="true" onclick="toggleKassaPending()" style="background:none;border:0;padding:0;cursor:pointer;font-family:inherit;font-weight:700;color:#E65100;font-size:13px">▼ ⏳ GÖZLƏYƏN ('+count+')</button>'
+    +'<div style="font-size:12px;color:#555">Ödəniləcək: <b>'+shownExp.toFixed(2)+' ₼</b>'+(shownInc?' · Daxil olacaq: <b>'+shownInc.toFixed(2)+' ₼</b>':'')
+    +(list.length!==totalList.length?' <span style="color:#888">(filtrsiz ödəniləcək: '+kassaPendingSum(totalList,'expense').toFixed(2)+' ₼)</span>':'')+'</div></div>'
+    +'<div style="display:flex;gap:4px">'
+    +'<button class="btn btn-sm '+(grouped?'btn-g':'btn-gray')+'" style="font-size:11px" onclick="S.kassaPendingGrouped=true;render()">Qrupla</button>'
+    +'<button class="btn btn-sm '+(grouped?'btn-gray':'btn-g')+'" style="font-size:11px" onclick="S.kassaPendingGrouped=false;render()">Siyahı</button>'
+    +'</div></div>';
+  if(!list.length)return h+'<div style="font-size:12px;color:#888">Filtrə uyğun gözləyən əməliyyat yoxdur</div></div>';
+  if(!grouped)return h+rTxnRows(list,acctMap)+'</div>';
+  var groups={},keys=[];
+  for(var i=0;i<list.length;i++){
+    var k=list[i].category||'—';
+    if(!groups[k]){groups[k]=[];keys.push(k);}
+    groups[k].push(list[i]);
+  }
+  keys.sort();
+  var open=S.kassaPendingOpen||{};
+  for(var i=0;i<keys.length;i++){
+    var k=keys[i],g=groups[k];
+    var key=encodeURIComponent(k).replace(/'/g,'%27');
+    var sum=kassaPendingSum(g,'expense')||kassaPendingSum(g,'income')||g.reduce(function(a,t){return a+parseFloat(t.amount||0);},0);
+    h+='<button type="button" style="display:flex;width:100%;justify-content:space-between;align-items:center;background:#fff;border:1px solid #eaeaea;border-radius:8px;padding:9px 12px;margin-bottom:6px;cursor:pointer;font-size:13px;font-family:inherit" aria-expanded="'+(open[k]?'true':'false')+'" onclick="toggleKassaPendingGroup(\''+key+'\')">'
+      +'<span>'+(open[k]?'▼':'▶')+' <b>'+escHtml(k)+'</b> <span style="color:#888">('+g.length+')</span></span>'
+      +'<b>'+sum.toFixed(2)+' ₼</b></button>';
+    if(open[k])h+=rTxnRows(g,acctMap);
+  }
+  return h+'</div>';
+}
+
+// Blokun açıq/yığılı vəziyyəti bu cihazda yadda qalır
+function kassaPendingExpanded(){
+  if(S.kassaPendingExpanded===undefined){
+    try{S.kassaPendingExpanded=localStorage.getItem('__ergeKassaPendingOpen')==='1';}catch(e){S.kassaPendingExpanded=false;}
+  }
+  return S.kassaPendingExpanded;
+}
+function toggleKassaPending(){
+  S.kassaPendingExpanded=!kassaPendingExpanded();
+  try{localStorage.setItem('__ergeKassaPendingOpen',S.kassaPendingExpanded?'1':'0');}catch(e){}
+  render();
+}
+
+function toggleKassaPendingGroup(key){
+  var k=decodeURIComponent(key);
+  if(!S.kassaPendingOpen)S.kassaPendingOpen={};
+  S.kassaPendingOpen[k]=!S.kassaPendingOpen[k];
+  render();
+}
+
+function rModalPayTxn(){
+  var txn=S.kassaData&&S.kassaData.txns.find(function(t){return t.id===S.payTxnId;});
+  if(!txn||txn.status!=='pending')return'';
+  var opts='';
+  if(txn.type!=='transfer'){
+    var list=(D.accounts||[]).filter(function(a){return isManualTxnAccount(a)&&a.id!=='ACC007';});
+    var has=list.some(function(a){return a.id===txn.account_id;});
+    if(!has)opts+='<option value="">— hesab seçin —</option>';
+    for(var i=0;i<list.length;i++)opts+='<option value="'+list[i].id+'"'+(list[i].id===txn.account_id?' selected':'')+'>'+list[i].name+'</option>';
+  }
+  return '<div class="ov" onclick="S.payTxnId=null;render()"><div class="modal" onclick="event.stopPropagation()">'
+    +'<div class="mtitle">💳 '+(txn.type==='income'?'Daxil olmanı təsdiqlə':'Ödə')+'</div>'
+    +'<div style="font-size:13px;margin-bottom:10px"><b>'+escHtml(txn.description||txn.category)+'</b><br>'+escHtml(txn.category||'')+' · <b>'+parseFloat(txn.amount||0).toFixed(2)+' ₼</b></div>'
+    +(txn.type!=='transfer'?'<div class="fg"><label class="fl">Hesab</label><select class="fs" id="pay-acct">'+opts+'</select></div>':'')
+    +'<div class="fg"><label class="fl">Ödəniş tarixi</label><input class="fi" type="date" id="pay-date" value="'+td()+'"></div>'
+    +'<div class="mact"><button class="btn btn-gray" onclick="S.payTxnId=null;render()">Ləğv et</button>'
+    +'<button class="btn btn-g" onclick="executePending()"'+(S.saving?' disabled':'')+'>Təsdiqlə</button></div>'
+    +'</div></div>';
+}
+
 function rTxnRows(txnList, acctMap){
   if(!txnList.length)return'<div class="empty" style="padding:12px">Əməliyyat yoxdur</div>';
+  var cols=txnList.some(function(t){return t.status==='pending';})?'90px 1fr 100px 90px 150px':'90px 1fr 100px 90px 60px';
   var h='<div style="background:#fff;border:1px solid #eaeaea;border-radius:12px;overflow:hidden;margin-bottom:12px">';
-  h+='<div style="display:grid;grid-template-columns:90px 1fr 100px 90px 60px;padding:7px 14px;background:#f8faf8;font-size:11px;font-weight:600;color:#888">'
+  h+='<div style="display:grid;grid-template-columns:'+cols+';padding:7px 14px;background:#f8faf8;font-size:11px;font-weight:600;color:#888">'
     +'<div>TARİX</div><div>AÇIQLAMA</div><div>HESAB</div><div style="text-align:right">MƏBLƏĞ</div><div></div></div>';
   for(var i=0;i<Math.min(txnList.length,200);i++){
     var t=txnList[i];
@@ -9860,7 +9955,7 @@ function rTxnRows(txnList, acctMap){
     var amtColor=t.type==='income'?'#1D9E75':t.type==='expense'?'#C62828':'#1565C0';
     var amtSign=t.type==='income'?'+':t.type==='expense'?'-':'⇄';
     var acctName=t.type==='transfer'?(acctMap[t.account_id]||'?')+' → '+(acctMap[t.to_account_id]||'?'):(acctMap[t.account_id]||'?');
-    h+='<div style="display:grid;grid-template-columns:90px 1fr 100px 90px 60px;padding:9px 14px;background:'+bg+';border-top:'+(i?'1px solid #f0f0f0':'none')+';font-size:13px;align-items:center">'
+    h+='<div style="display:grid;grid-template-columns:'+cols+';padding:9px 14px;background:'+bg+';border-top:'+(i?'1px solid #f0f0f0':'none')+';font-size:13px;align-items:center">'
       +'<div style="color:#888;font-size:12px">'+fmt(t.date)+'</div>'
       +'<div><div style="font-weight:500">'+(t.description||t.category)+'</div>'
       +'<div style="font-size:11px;color:#aaa">'+t.category+'</div>'
@@ -9869,6 +9964,7 @@ function rTxnRows(txnList, acctMap){
       +'<div style="font-size:12px;color:#555">'+acctName+'</div>'
       +'<div style="text-align:right;font-weight:600;color:'+amtColor+'">'+amtSign+Math.abs(parseFloat(t.amount||0)).toFixed(2)+' ₼</div>'
       +'<div style="display:flex;gap:4px;justify-content:flex-end">'
+      +(t.status==='pending'?'<button class="btn btn-g btn-sm" style="font-size:10px" onclick="S.payTxnId=\''+t.id+'\';render()">'+(t.type==='income'?'Təsdiqlə':'Ödə')+'</button>':'')
       +'<button class="btn btn-gray btn-sm" style="font-size:10px" onclick="S.editTxnId=\''+t.id+'\';render()">✏</button>'
       +'<button class="btn btn-gray btn-sm" style="font-size:10px;color:#C62828" onclick="deleteTxn(\''+t.id+'\')">✕</button>'
       +'</div></div>';
@@ -9965,10 +10061,8 @@ function rKassaTxns(txns, accounts){
 
   // Apply filters
   var nq=norm(f.search||'');
-  var pendingTxns=txns.filter(function(t){return t.status==='pending';});
-  var filtered=txns.filter(function(t){
-    if(t.status==='pending')return false;
-    if(t.id.indexOf('IMP')===0)return false;
+  var allPending=txns.filter(function(t){return t.status==='pending'&&t.id.indexOf('IMP')!==0;});
+  var matches=function(t){
     if(fFrom&&t.date<fFrom)return false;
     if(fTo&&t.date>fTo)return false;
     if(f.account&&t.account_id!==f.account)return false;
@@ -9998,7 +10092,9 @@ function rKassaTxns(txns, accounts){
       if(!isSubTxn)return false;
     }
     return true;
-  });
+  };
+  var pendingTxns=allPending.filter(matches);
+  var filtered=txns.filter(function(t){return t.status!=='pending'&&t.id.indexOf('IMP')!==0&&matches(t);});
   var impTxns=!anyFilter?txns.filter(function(t){return t.id.indexOf('IMP')===0;}):[];
 
   // Summary
@@ -10011,12 +10107,9 @@ function rKassaTxns(txns, accounts){
     +'<span style="color:#555;font-weight:600">Net: <b>'+(fInc-fExp>=0?'+':'')+((fInc-fExp).toFixed(2))+' ₼</b></span>'
     +'</div>';
 
-  if(!pendingTxns.length&&!filtered.length&&!impTxns.length)return h+'<div class="empty">Əməliyyat yoxdur</div></div>';
+  if(!allPending.length&&!filtered.length&&!impTxns.length)return h+'<div class="empty">Əməliyyat yoxdur</div></div>';
 
-  if(pendingTxns.length){
-    h+='<div class="slabel" style="color:#E65100;margin-bottom:6px">⏳ GÖZLƏYƏN ('+pendingTxns.length+')</div>';
-    h+=rTxnRows(pendingTxns,acctMap);
-  }
+  if(allPending.length)h+=rKassaPending(pendingTxns,allPending,acctMap);
   if(filtered.length){
     if(!anyFilter||fFrom)h+='<div class="slabel" style="margin-bottom:6px">ƏMƏLİYYATLAR ('+filtered.length+')</div>';
     h+=rTxnRows(filtered,acctMap);
@@ -11180,28 +11273,37 @@ async function submitEditTxn(){
   S.saving=false;render();
 }
 
-async function executePending(id){
-  if(!confirm('Bu əməliyyatı icra edilmiş kimi işarələmək istədiyinizdən əminsinizmi?\nBalansa daxil olacaq.'))return;
+async function executePending(){
+  var id=S.payTxnId;
+  if(!id||S.saving)return;
+  // DOM dəyərləri await-dən əvvəl oxu
+  var acctEl=document.getElementById('pay-acct');
+  var acctId=acctEl?acctEl.value:null;
+  var date=document.getElementById('pay-date').value;
+  if(acctEl&&!acctId){alert('Hesab seçin');return;}
+  if(!date){alert('Tarix seçin');return;}
+  if(date<td()&&!confirm('Ödəniş tarixi keçmişdədir. Həmin günün kassa bağlanışı aparılıbsa, yekunlarda fərq yarana bilər. Davam edilsin?'))return;
   S.saving=true;render();
   try{
-    await dbPatch('transactions','id=eq.'+id,{status:'posted'});
-    var ptx=(S.kassaData&&S.kassaData.txns.find(function(t){return t.id===id;}))||null;
+    var before=(await dbGet('transactions','id=eq.'+encodeURIComponent(id)))[0]||null;
+    if(!before||before.status!=='pending'){
+      alert('Bu əməliyyat artıq gözləyən deyil. Siyahı yenilənir.');
+      S.payTxnId=null;S.saving=false;await fetchKassa(true);render();return;
+    }
+    var patch={status:'posted',date:date};
+    if(acctId)patch.account_id=acctId;
+    // status filtri: eyni əməliyyat iki dəfə icra edilməsin
+    await dbPatch('transactions','id=eq.'+encodeURIComponent(id)+'&status=eq.pending',Object.assign({},patch,getUpdatedByMeta()));
+    var row=Object.assign({},before,patch);
     try{
-      var row=(await dbGet('transactions','id=eq.'+id))[0]||null;
       if(txnNeedsPosCommission(row)&&row.category!=='Push30'&&row.category!=='1FIT'&&!await findPosCommission(row)){
         await createPosCommission(Number(row.amount),row.date,row.description||row.category,row.id);
       }
     }catch(e){alert('Ödəniş icra olundu, amma POS komissiyası yoxlanmadı. Kassada əl ilə yoxlayın. ('+e.message+')');}
-    logAudit('transaction',id,'post','Gözləyən əməliyyat icra edildi — '+(ptx?(ptx.description||ptx.category)+' | '+ptx.amount+' AZN':id),
-      {status:'pending'},Object.assign(ptx?auditPick(ptx,['type','category','date','amount','account_id','description']):{},{status:'posted',source_flow:'executePending'}));
-    if(S.kassaData){
-      for(var i=0;i<S.kassaData.txns.length;i++){
-        if(S.kassaData.txns[i].id===id){
-          S.kassaData.txns[i].status='posted';
-          break;
-        }
-      }
-    }
+    logAudit('transaction',id,'post','Gözləyən əməliyyat icra edildi — '+(row.description||row.category)+' | '+row.amount+' AZN | '+date,
+      auditPick(before,TXN_AUDIT_KEYS),Object.assign(auditPick(row,TXN_AUDIT_KEYS),{source_flow:'executePending'}));
+    if(S.kassaData)S.kassaData.txns.forEach(function(t){if(t.id===id)Object.assign(t,patch);});
+    S.payTxnId=null;
     pulseCrossTabKassaSync();
   }catch(e){alert('Xeta: '+e.message);}
   S.saving=false;render();
