@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>Erge Pilates — payroll-v1.13</title>
+<title>Erge Pilates — payroll-v1.14</title>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#F4F6F4;color:#1a1a1a;min-height:100vh}
@@ -1812,7 +1812,7 @@ function render(){
     +'</div>';
   var _viewLabels={home:'Əsas səhifə',att:'Davamiyyət',cust:'Müştərilər',admin:'Admin',report:'Hesabat',kassa:'Kassa',leads:'CRM / Lead',bron:'Qrup Yerləri',clientRequests:'Müraciətlər',payroll:'Ödənişlər'};
   var h='<a class="skip-link" href="#main-content">Əsas məzmuna keç</a><header class="topbar">'
-    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">payroll-v1.13</small></div>'
+    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">payroll-v1.14</small></div>'
     +'<button id="app-menu-toggle" class="menu-toggle" aria-controls="app-nav" aria-expanded="'+!!S.uiNavOpen+'" onclick="uiToggleMenu()">'
     +'<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>'
     +'<span class="menu-view-label">'+escHtml(_viewLabels[S.view]||'Menyu')+'</span><span class="menu-caption">Menyu</span></button>'
@@ -14868,6 +14868,8 @@ var PAY_TAX_COMPS=['income_tax','dsmf_emp','dsmf_er','its_emp','its_er','unemp_e
 function payGrossOverrides(month){var c=PAY.data.config.filter(function(x){return x.key==='gross_override'&&x.valid_from===month+'-01';}).pop();return c?c.value:{};}
 // Sabit qeyri-iş günləri (ƏM 105). Novruz, bayram köçürmələri və dini bayramlar ay üzrə əllə düzəldilir.
 var PAY_FIXED_OFF=['01-01','01-02','01-20','03-08','05-09','05-28','06-15','06-26','11-08','11-09','12-31'];
+// Köçürülmüş istirahət günləri: iş günü deyil, amma bayram olmadığı üçün məzuniyyətin təqvim gününə sayılır.
+var PAY_TRANSFER_OFF=['2026-11-10'];
 function payMonthDays(month){var out=[],n=+payMonthEnd(month).slice(8);for(var i=1;i<=n;i++)out.push(month+'-'+String(i).padStart(2,'0'));return out;}
 function payOffDays(month){
   var c=PAY.data.config.filter(function(x){return x.key==='holidays'&&x.valid_from===month+'-01';}).pop();
@@ -14876,37 +14878,90 @@ function payOffDays(month){
 }
 function payIsOff(date){return payOffDays(date.slice(0,7)).indexOf(+date.slice(8))>=0;}
 // sched: işçinin həftəlik iş günləri (müqavilə şərti), 1=B.e ... 7=Bazar; boşdursa 5 günlük həftə
-function payIsWorkday(date,sched){var w=new Date(date+'T00:00:00Z').getUTCDay()||7;return String(sched||'12345').indexOf(String(w))>=0&&!payIsOff(date);}
+function payIsWorkday(date,sched){var w=new Date(date+'T00:00:00Z').getUTCDay()||7;return String(sched||'12345').indexOf(String(w))>=0&&!payIsOff(date)&&PAY_TRANSFER_OFF.indexOf(date)<0;}
 var PAY_DAY_NAMES=['B.e','Ç.a','Ç','C.a','C','Ş','B'];
 function payDaysText(s){return String(s||'12345').split('').map(function(d){return PAY_DAY_NAMES[d-1];}).join(', ');}
 function payWorkdays(dates,sched){return dates.filter(function(d){return payIsWorkday(d,sched);}).length;}
 function payAddMonths(month,n){var d=new Date(Date.UTC(+month.slice(0,4),+month.slice(5,7)-1+n,1));return d.toISOString().slice(0,7);}
-// Orta aylıq gross: məzuniyyətin başladığı aydan əvvəlki 12 təqvim ayının tam işlənmiş ayları, müqavilələrdən.
+function payTermOn(empId,date){var at=null;PAY.data.terms.forEach(function(t){if(t.employee_id===empId&&t.valid_from<=date&&(!at||t.valid_from>at.valid_from))at=t;});return at;}
+// Xitamdan sonrakı gün əmək münasibətinə daxil deyil
+function payAfterEnd(empId,date){var t=payTermOn(empId,date);return!!(t&&t.kind==='labour'&&t.end_date&&date>t.end_date);}
+// Keçmiş ayın faktiki gross-u: əl ilə yazılan, yoxsa təsdiqlənmiş hesablama, yoxsa dəyişikliksiz tam ayda müqavilə. Bilinmirsə null.
+function payActualGross(empId,m){
+  var o=payGrossOverrides(m)[empId];
+  if(o!==undefined&&o!==null)return Number(o);
+  var run=(PAY.data.runs||[]).find(function(r){return r.month===m;});
+  var row=run&&run.snapshot&&(run.snapshot.rows||[]).find(function(r){return r.id===empId;});
+  if(row)return payR(Number(row.gross)-Number(row.comp_gross||0));
+  var t=payTermsAt(empId,m);if(!t)return null;
+  var days=payMonthDays(m),first=days.filter(function(d){return payIsWorkday(d,t.work_days);})[0],last=days[days.length-1];
+  var start=payTermOn(empId,first||days[0]);
+  if(!start||start.kind!=='labour')return null;
+  var changed=PAY.data.terms.some(function(x){return x.employee_id===empId&&x.valid_from>(first||days[0])&&x.valid_from<=last&&(x.kind!=='labour'||Number(x.official_gross)!==Number(start.official_gross));});
+  var vac=PAY.data.vac.some(function(v){return v.employee_id===empId&&!v.cancelled&&v.date_from<=last&&v.date_to>=days[0];});
+  if(changed||vac||(start.end_date&&start.end_date<last))return null;
+  return Number(t.official_gross);
+}
+// İşə qəbuldan əvvəlki və xitamdan sonrakı gün (əmək müqaviləsi olan işçi üçün)
+function payOutside(empId,date){
+  var hire=PAY.data.terms.filter(function(t){return t.employee_id===empId&&t.kind==='labour';}).map(function(t){return t.valid_from;}).sort()[0];
+  return!!hire&&(date<hire||payAfterEnd(empId,date));
+}
+// Orta aylıq gross: məzuniyyətin başladığı aydan əvvəlki 12 təqvim ayı, faktiki gross ilə.
 function payAvgGross(empId,from){
-  var sum=0,n=0;
+  var sum=0,n=0,missing=[],assumed=[];
+  var hire=PAY.data.terms.filter(function(t){return t.employee_id===empId&&t.kind==='labour';}).map(function(t){return t.valid_from;}).sort()[0];
+  // 12 aydan az işləyəndə (taxes.gov.az sual 9568) yalnız tam təqvim ayları, sonra əvvəlki 12 ayın hamısı
+  var under12=hire&&from<(Number(hire.slice(0,4))+1)+hire.slice(4);
   for(var i=1;i<=12;i++){
     var m=payAddMonths(from.slice(0,7),-i);
-    if(!PAY.data.terms.some(function(t){return t.employee_id===empId&&t.valid_from<=m+'-01';}))continue;
+    if(!hire||hire>payMonthEnd(m)||(under12&&hire>m+'-01'))continue;
     var t=payTermsAt(empId,m);
-    if(t&&t.kind==='labour'&&Number(t.official_gross)>0){sum+=Number(t.official_gross);n++;}
+    if(!t||t.kind!=='labour')continue;
+    var g=payActualGross(empId,m);
+    if(g===null){missing.push(m);g=Number(t.official_gross);}
+    else if(payGrossOverrides(m)[empId]===undefined&&!(PAY.data.runs||[]).some(function(r){return r.month===m&&((r.snapshot||{}).rows||[]).some(function(x){return x.id===empId;});}))assumed.push(m);
+    if(g>0){sum+=g;n++;}
   }
-  if(n)return{avg:payR(sum/n),months:n};
+  if(n)return{avg:sum/n,months:n,missing:missing.sort(),assumed:assumed.sort()};
   var cur=payTermsAt(empId,from.slice(0,7));
-  return{avg:cur?Number(cur.official_gross):0,months:0};
+  return{avg:cur?Number(cur.official_gross):0,months:0,missing:missing};
 }
+// Ayın işlənmiş maaşı: hər iş günü həmin gün qüvvədə olan şərtlə; xitamdan sonrakı günlər ödənilmir.
+function paySalaryFor(empId,month,t,norm){
+  var days=payMonthDays(month).filter(function(d){return payIsWorkday(d,t.work_days);});
+  var vac=PAY.data.vac.filter(function(v){return v.employee_id===empId&&!v.cancelled;});
+  var sum=0,worked=0;
+  days.forEach(function(d){
+    var at=payTermOn(empId,d);
+    if(!at||at.kind!==t.kind)at=t.kind==='labour'?null:t;
+    if(!at||payAfterEnd(empId,d)||vac.some(function(v){return d>=v.date_from&&d<=v.date_to;}))return;
+    worked++;sum+=Number(at.official_gross)/norm;
+  });
+  return{salary:payR(sum),worked:worked};
+}
+function payAssumedText(a){return a.assumed&&a.assumed.length?'. Müqavilə məbləği ilə götürülən aylar (fərqlidirsə işçi kartında faktiki gross yazın): '+a.assumed.join(', '):'';}
 function payVacationsIn(empId,month,sched){
-  var days=payMonthDays(month),res={work:0,paidDays:0,unpaidDays:0,pay:0,parts:[]};
+  var days=payMonthDays(month),res={work:0,paidDays:0,unpaidDays:0,pay:0,parts:[],missing:[],late:false};
   PAY.data.vac.forEach(function(v){
     if(v.employee_id!==empId||v.cancelled)return;
     var inside=days.filter(function(d){return d>=v.date_from&&d<=v.date_to;});
+    var allowed=inside.filter(function(d){return!payOutside(empId,d);});
+    if(allowed.length<inside.length)res.late=true;
+    inside=allowed;
     if(!inside.length)return;
     res.work+=payWorkdays(inside,sched);
     var cal=inside.filter(function(d){return!payIsOff(d);}).length;
     if(!v.paid){res.unpaidDays+=cal;return;}
     var a=v.avg_gross!==null&&v.avg_gross!==undefined?{avg:Number(v.avg_gross),months:null}:payAvgGross(empId,v.date_from);
-    var pay=payR(a.avg/30.4*cal);
+    (a.missing||[]).forEach(function(m){if(res.missing.indexOf(m)<0)res.missing.push(m);});
+    // Minimum: məzuniyyətin hər iş günü həmin gün qüvvədə olan maaşla
+    var pay=payR(a.avg/30.4*cal),nm=payWorkdays(days,sched),wd=0,fl=0;
+    inside.forEach(function(d){var at=payTermOn(empId,d);if(payIsWorkday(d,sched)&&at&&at.kind==='labour'){wd++;fl+=Number(at.official_gross)/nm;}});
+    var floor=payR(fl),raised=floor>pay;
+    if(raised)pay=floor;
     res.paidDays+=cal;res.pay=payR(res.pay+pay);
-    res.parts.push(fmt(v.date_from)+' – '+fmt(v.date_to)+': '+cal+' gün × '+payM(a.avg)+' / 30.4 = '+payM(pay)+(a.months===null?' (orta əllə yazılıb)':a.months?' ('+a.months+' ayın ortası)':' (cari müqavilədən)'));
+    res.parts.push(fmt(v.date_from)+' – '+fmt(v.date_to)+': '+cal+' gün × '+payM(a.avg)+' / 30.4'+(raised?' → sonuncu maaşdan az ola bilməz ('+wd+' iş günü) = ':' = ')+payM(pay)+(a.months===null?' (orta əllə yazılıb)':a.months?' ('+a.months+' ayın ortası)':' (cari müqavilədən)')+payAssumedText(a));
   });
   return res;
 }
@@ -14953,6 +15008,7 @@ function payBuild(month,trainer,declared){
     lines.push(Object.assign({comp:comp,label:label,amount:amount,due:payDue(comp,month),parts:parts},extra||{}));
   }
   var history=month<PAY_START,notes=[];
+  if(month>='2027-01'&&!r.verified)problems.push('2027 üçün tam dərəcə dəsti hələ təsdiqlənməyib, bu ay təsdiq edilə bilməz');
   var workdays=payWorkdays(payMonthDays(month));
   PAY.data.emps.filter(function(e){return !e.last_month||month<=e.last_month;}).forEach(function(e){
     var t=payTermsAt(e.id,month);
@@ -14960,29 +15016,46 @@ function payBuild(month,trainer,declared){
     var st=PAY.data.staff.find(function(s){return s.id===e.staff_member_id;})||{};
     var inst=st.linked_instructor_id;
     var agreed=t.agreed_total===null||t.agreed_total===undefined?null:Number(t.agreed_total);
-    var gross=Number(t.official_gross),norm=t.work_days?payWorkdays(payMonthDays(month),t.work_days):workdays,vac=payVacationsIn(e.id,month,t.work_days),part=norm?(norm-vac.work)/norm:1;
+    var gross=Number(t.official_gross),norm=t.work_days?payWorkdays(payMonthDays(month),t.work_days):workdays,vac=payVacationsIn(e.id,month,t.work_days);
+    var done=paySalaryFor(e.id,month,t,norm||1);
+    // Müqaviləsi əvvəlki ayda bitmiş əmək müqaviləli işçi bu aya düşmür
+    if(t.kind==='labour'&&t.end_date&&t.end_date<month+'-01')return;
+    if(vac.late)problems.push(e.full_name+': məzuniyyət əmək müqaviləsinin müddətindən kənara düşür (işə qəbuldan əvvəl və ya xitamdan sonra), qeydi düzəldin');
+    if(t.kind==='labour'){
+      var sch={};payMonthDays(month).forEach(function(d){var at=payTermOn(e.id,d);if(at&&at.kind==='labour'&&!payAfterEnd(e.id,d))sch[at.work_days||'12345']=1;});
+      if(Object.keys(sch).length>1)problems.push(e.full_name+': ay ortasında iş qrafiki dəyişib, bu ayı əl ilə yoxlamaq lazımdır');
+    }
     if(vac.paidDays&&t.kind!=='labour'){notes.push(e.full_name+': əmək müqaviləsi yoxdur, məzuniyyət haqqı hesablanmadı');vac.pay=0;}
-    var salary=payR(gross*part),official=payR(salary+vac.pay),ovr=null;
+    var part=norm?done.worked/norm:1,salary=norm?done.salary:gross,official=payR(salary+vac.pay),ovr=null;
     if(history&&t.kind==='labour'){var o=payGrossOverrides(month)[e.id];if(o!==undefined&&o!==null){ovr=Number(o);official=ovr;salary=payR(Math.max(ovr-vac.pay,0));}}
     var base=agreed!==null?(inst?agreed:payR(agreed*part)):(inst?(trainer[inst]||0):null);
     var c=payEmployee(t.kind,official,0,r);
+    var comp=0,compNet=0,compNote='',missing=vac.pay?vac.missing.slice():[];
+    if(t.kind==='labour'&&Number(t.comp_days)>0&&t.end_date&&t.end_date.slice(0,7)===month){
+      var av=payAvgGross(e.id,t.end_date);av.missing.forEach(function(m){if(missing.indexOf(m)<0)missing.push(m);});comp=payR(av.avg/30.4*Number(t.comp_days));
+      var k=payEmployee('labour',comp,0,r);compNet=k.net;
+      Object.keys(k.tax).forEach(function(x){c.tax[x]=payR((c.tax[x]||0)+k.tax[x]);});
+      c.net=payR(c.net+compNet);
+      compNote='İstifadə edilməmiş məzuniyyət kompensasiyası: '+t.comp_days+' gün × '+payM(av.avg)+' / 30.4 = '+payM(comp)+' (vergisi ayrıca hesablanır)'+payAssumedText(av)+(inst?'. Trener hesabatı NET sayılır, kompensasiya ona daxil deyil və üstünə gəlir':'');
+    }
+    if(missing.length)problems.push(e.full_name+': orta əməkhaqqı təsdiqlənməyib. Bu ayların faktiki gross-unu işçi kartında yazın: '+missing.sort().join(', '));
     // Məzuniyyət haqqının neti razılaşdırılmış / trener məbləğinin üstünə gəlir
-    var vacNet=vac.pay?payR(c.net-payEmployee(t.kind,salary,0,r).net):0;
+    var vacNet=vac.pay?payR(c.net-compNet-payEmployee(t.kind,salary,0,r).net):0;
     var source=agreed!==null?'razılaşdırılmış':'trener hesabatı';
     if(base===null){
       if(t.kind==='other'){notes.push(e.full_name+': sabit məbləğ yazılmayıb, bu aya düşmədi');return;}
-      if(!history){problems.push(e.full_name+': razılaşdırılmış məbləğ yazılmayıb');return;}
-      base=payR(c.net-vacNet);source='yalnız rəsmi net (razılaşdırılmış yoxdur)';
+      if(!history&&!(t.end_date&&t.end_date.slice(0,7)===month)){problems.push(e.full_name+': razılaşdırılmış məbləğ yazılmayıb');return;}
+      base=payR(c.net-compNet-vacNet);source='yalnız rəsmi net (razılaşdırılmış yoxdur)';
     }
     // Trenerin məbləği hesabatdır: məzuniyyət neti onun içindədir, üstünə gəlmir
-    var total=inst?payR(vac.pay?Math.max(base,c.net):base):payR(base+vacNet),min=t.min_total===null||t.min_total===undefined?0:Number(t.min_total);
+    var total=payR((inst?payR(vac.pay?Math.max(base,c.net-compNet):base):payR(base+vacNet))+compNet),min=t.min_total===null||t.min_total===undefined?0:Number(t.min_total);
     if(min>total){total=min;source='minimum '+payM(min);}
     c.rest=payR(total-c.net);
     if(c.rest<0)(history?notes:problems).push(e.full_name+': rəsmi net ('+payM(c.net)+') ümumi məbləğdən ('+payM(total)+') çoxdur');
     if(total<=0&&!official)return;
     var emp=Object.values(c.tax).reduce(function(a,b){return a+b;},0);
-    rows.push({id:e.id,name:e.full_name,kind:t.kind,terms_from:t.valid_from,note:t.note,gross:official,contract:gross,total:total,
-      source:source,override:ovr,net:c.net,rest:c.rest,tax:c.tax,cost:payR(total+emp),work:vac.work?[norm-vac.work,norm]:null,sched:t.work_days||null,
+    rows.push({id:e.id,name:e.full_name,kind:t.kind,terms_from:t.valid_from,note:t.note,gross:payR(official+comp),comp:compNote,comp_gross:comp,contract:gross,total:total,
+      source:source,override:ovr,net:c.net,rest:c.rest,tax:c.tax,cost:payR(total+emp),work:done.worked<norm?[done.worked,norm]:null,sched:t.work_days||null,
       vacation:vac.parts,vac_pay:vac.pay,unpaid:vac.unpaidDays});
     var staff={staff_member_id:e.staff_member_id,staff_member_name:st.full_name||e.full_name,staff_role:st.role||''};
     bankNet+=c.net;
@@ -15127,6 +15200,26 @@ async function payCancelVacation(id){
 }
 
 // ---------- İŞÇİ KARTLARI VƏ AYARLAR ----------
+async function paySaveActual(){
+  var m=document.getElementById('pe-am').value,g=document.getElementById('pe-ag').value;
+  if(!/^\d{4}-\d{2}$/.test(m)||!(Number(g)>=0)||g===''){alert('Ay və gross məbləğini yazın');return;}
+  if(!confirm(payMonthName(m)+': faktiki gross '+payM(Number(g))+' AZN (NET deyil). Yazılsın?'))return;
+  var map=Object.assign({},payGrossOverrides(m));map[PAY.editEmp]=payR(Number(g));
+  PAY.err='';
+  try{await payFetch('payroll_config?on_conflict=key,valid_from',{method:'POST',prefer:'resolution=merge-duplicates',body:{key:'gross_override',valid_from:m+'-01',value:map}});PAY.calc=null;await payLoad();}
+  catch(e){PAY.err=e.message;render();}
+}
+async function payEndContract(){
+  var end=document.getElementById('pe-end').value,cd=document.getElementById('pe-comp').value;
+  var t=PAY.data.terms.filter(function(x){return x.employee_id===PAY.editEmp&&x.kind==='labour';}).sort(function(a,b){return a.valid_from<b.valid_from?-1:1;}).pop();
+  if(!t)return;
+  if(end&&end<t.valid_from){alert('Xitam tarixi müqavilədən əvvəldir');return;}
+  if(cd!==''&&!(Number(cd)>=0&&Number(cd)<=60)){alert('Kompensasiya günü 0-60 arası olmalıdır');return;}
+  if(!confirm(end?'Müqavilə '+fmt(end)+' tarixində bitsin?':'Xitam tarixi silinsin?'))return;
+  PAY.err='';
+  try{await payFetch('payroll_terms?employee_id=eq.'+encodeURIComponent(t.employee_id)+'&valid_from=eq.'+t.valid_from,{method:'PATCH',body:{end_date:end||null,comp_days:cd===''||!end?null:Number(cd)}});PAY.editEmp=null;PAY.calc=null;await payLoad();}
+  catch(e){PAY.err=e.message;render();}
+}
 async function paySaveEmployee(){
   var v=function(id){var el=document.getElementById(id);return el?el.value.trim():'';};
   var id=PAY.editEmp,isNew=id==='new';
@@ -15365,7 +15458,7 @@ function payCalcHtml(c,pick){
   if(c.rows.length)h+=payTable(['İşçi','Ümumi','Hesablanan gross','Net (bank)','Qalıq','Vergi və haqlar','Cəmi xərc'],c.rows.map(function(r){
     var tax=Object.values(r.tax).reduce(function(a,b){return a+b;},0);
     var why='<details><summary style="cursor:pointer"><b>'+escHtml(r.name)+'</b></summary><div style="font-size:11px;color:#666;margin-top:4px">'
-      +PAY_KINDS[r.kind]+' · '+fmt(r.terms_from)+' tarixindən'+(r.note?' · '+escHtml(r.note):'')+(r.sched?'<br>İş günləri: '+payDaysText(r.sched):'')+(r.work?'<br>İşlənmiş iş günü: '+r.work[0]+' / '+r.work[1]+' (müqavilə gross '+payM(r.contract)+')':'')+((r.vacation||[]).length?'<br>Məzuniyyət: '+r.vacation.map(escHtml).join('<br>'):'')+(r.unpaid?'<br>Ödənişsiz məzuniyyət: '+r.unpaid+' gün':'')+'<br>Ümumi məbləğ: '+r.source+'<br>Dərəcələr: '+fmt(c.rates_from)+'<br>'
+      +PAY_KINDS[r.kind]+' · '+fmt(r.terms_from)+' tarixindən'+(r.note?' · '+escHtml(r.note):'')+(r.sched?'<br>İş günləri: '+payDaysText(r.sched):'')+(r.work?'<br>İşlənmiş iş günü: '+r.work[0]+' / '+r.work[1]+' (müqavilə gross '+payM(r.contract)+')':'')+(r.comp?'<br>'+escHtml(r.comp):'')+((r.vacation||[]).length?'<br>Məzuniyyət: '+r.vacation.map(escHtml).join('<br>'):'')+(r.unpaid?'<br>Ödənişsiz məzuniyyət: '+r.unpaid+' gün':'')+'<br>Ümumi məbləğ: '+r.source+'<br>Dərəcələr: '+fmt(c.rates_from)+'<br>'
       +Object.keys(r.tax).map(function(k){return PAY_COMP[k]+': '+payM(r.tax[k]);}).join('<br>')+'</div></details>';
     var g=payM(r.gross);
     if(r.contract!==undefined&&Math.abs(r.contract-r.gross)>0.001)g+='<div style="font-size:11px;color:#888">müqavilə '+payM(r.contract)+(r.override!==null&&r.override!==undefined?' · əl ilə':(r.work?' · '+r.work[0]+'/'+r.work[1]+' gün':'')+(r.vac_pay?' + məz. '+payM(r.vac_pay):''))+'</div>';
@@ -15432,6 +15525,18 @@ function payProvision(){
   });
   return payR(Math.abs(bal));
 }
+function payEndHtml(e){
+  var t=PAY.data.terms.filter(function(x){return x.employee_id===e.id&&x.kind==='labour';}).sort(function(a,b){return a.valid_from<b.valid_from?-1:1;}).pop();
+  if(!t)return'';
+  return'<details style="margin:10px 0"'+(t.end_date?' open':'')+'><summary style="cursor:pointer;font-size:13px">Əmək müqaviləsinin xitamı ('+fmt(t.valid_from)+' tarixli şərt)</summary>'
+    +'<div class="fi-row"><div class="fg"><label class="fl">Son iş günü</label><input class="fi" type="date" id="pe-end" value="'+(t.end_date||'')+'"></div>'
+    +'<div class="fg"><label class="fl">İstifadə edilməmiş məzuniyyət (təsdiqlənmiş gün)</label><input class="fi" type="number" min="0" step="any" id="pe-comp" value="'+(t.comp_days===null||t.comp_days===undefined?'':t.comp_days)+'"></div></div>'
+    +'<button class="btn btn-gray btn-sm" onclick="payEndContract()">Xitamı yadda saxla</button></details>'
+    +'<details style="margin:10px 0"><summary style="cursor:pointer;font-size:13px">Keçmiş ayın faktiki gross-u (orta əməkhaqqı üçün)</summary>'
+    +'<div class="fi-row"><div class="fg"><label class="fl">Ay</label><input class="fi" type="month" id="pe-am"></div><div class="fg"><label class="fl">Hesablanmış gross (NET deyil)</label><input class="fi" type="number" min="0" step="0.01" id="pe-ag"></div></div>'
+    +'<button class="btn btn-gray btn-sm" onclick="paySaveActual()">Gross-u yadda saxla</button>'
+    +'<div style="font-size:12px;color:#666;margin-top:4px">'+PAY.data.config.filter(function(x){return x.key==='gross_override'&&x.value[e.id]!==undefined;}).sort(function(a,b){return a.valid_from<b.valid_from?-1:1;}).map(function(x){return x.valid_from.slice(0,7)+': '+payM(Number(x.value[e.id]));}).join(' · ')+'</div></details>';
+}
 function payEmployeesTab(){
   var d=PAY.data,h='<button class="btn btn-g btn-sm" style="margin-bottom:10px" onclick="PAY.editEmp=\'new\';render()">+ İşçi kartı</button>'+payImportHtml();
   if(PAY.editEmp){
@@ -15454,6 +15559,7 @@ function payEmployeesTab(){
       +'<div class="fg"><label class="fl">Minimum ümumi ödəniş (boşdursa yoxdur)</label><input class="fi" type="number" min="0" id="pe-min" value="'+(last.min_total===null||last.min_total===undefined?'':last.min_total)+'"></div>'
       +'<div class="fg"><label class="fl">Həftəlik iş günləri (müqaviləyə görə)</label><div style="display:flex;gap:12px;flex-wrap:wrap;font-size:13px">'+PAY_DAY_NAMES.map(function(n,i){return'<label><input type="checkbox" class="pe-day" value="'+(i+1)+'"'+(String(last.work_days||'12345').indexOf(String(i+1))>=0?' checked':'')+'> '+n+'</label>';}).join('')+'</div></div>'
       +'<div class="fg"><label class="fl">Qeyd (əmr, səbəb)</label><input class="fi" id="pe-note"></div>'
+      +payEndHtml(e)
       +'<div class="mact"><button class="btn btn-gray" onclick="PAY.editEmp=null;render()">Ləğv et</button><button class="btn btn-g" onclick="paySaveEmployee()">Saxla</button></div></div>';
   }
   if(!d.emps.length)return h+'<div class="empty">İşçi kartı yoxdur</div>';
@@ -15506,7 +15612,7 @@ function rPayroll(){
 }
 
 var PAY_AUDIT_FIELDS={full_name:'Ad',iban:'Hesab',last_month:'Son hesablama ayı',valid_from:'Qüvvədə',kind:'Növ',official_gross:'Rəsmi qross',agreed_total:'Razılaşdırılmış',min_total:'Minimum',note:'Qeyd',
-  work_days:'İş günləri',value:'Dəyər',key:'Açar',month:'Ay',revenue:'Bəyan gəlir',rent:'Bəyan icarə',date_from:'Başlanğıc',date_to:'Son',days:'Gün',cancelled:'Ləğv',pay_vacation:'Ödənişli',employee_id:'İşçi',staff_member_id:'Staff',user_id:'İstifadəçi'};
+  work_days:'İş günləri',end_date:'Son iş günü',comp_days:'Kompensasiya günü',value:'Dəyər',key:'Açar',month:'Ay',revenue:'Bəyan gəlir',rent:'Bəyan icarə',date_from:'Başlanğıc',date_to:'Son',days:'Gün',cancelled:'Ləğv',pay_vacation:'Ödənişli',employee_id:'İşçi',staff_member_id:'Staff',user_id:'İstifadəçi'};
 var PAY_AUDIT_ACTS={insert:'Əlavə',update:'Dəyişiklik',delete:'Silinmə'};
 async function payAuditLoad(){
   if(PAY.auditBusy)return;PAY.auditBusy=true;
