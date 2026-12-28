@@ -471,6 +471,21 @@ const H={'apikey':KEY,'Authorization':'Bearer '+KEY,'Content-Type':'application/
 // Project A Edge Function proxy — no secret stored in browser HTML.
 // SNAPSHOT_ADMIN_TOKEN and PROJB_EDGE_URL are Project A Edge Function secrets only.
 // Browser calls this proxy using the existing Project A anon key (KEY) as Bearer token.
+// ── XSS GUARD (xss-escape-v1) ──
+// Mətn sahələri HTML-ə yazılanda escTxt ilə təmizlənir. Boş dəyəri olduğu kimi qaytarır ki, ||'—' kimi ehtiyat mətnlər işləsin.
+function escTxt(s){return s?escHtml(String(s)):s;}
+// ID, tarix, saat, status kimi sahələrdə < > " ' ` \ & heç vaxt olmur; serverdən gələn cavabda bu simvollar silinir.
+var XSS_KEY_RE=/^(id|type|status|scope|action|entity_type|date|time|time_slot|valid_from|valid_until|freeze_start|freeze_end)$|(_id|_date|_time|_at)$/;
+function cleanKeys(v){
+  if(Array.isArray(v)){for(var i=0;i<v.length;i++)cleanKeys(v[i]);}
+  else if(v&&typeof v==='object'){Object.keys(v).forEach(function(k){
+    var x=v[k];
+    if(typeof x==='string'){if(k!=='preferred_time'&&XSS_KEY_RE.test(k))v[k]=x.replace(/[<>"'`\\&]/g,'');}
+    else cleanKeys(x);
+  });}
+  return v;
+}
+(function(){var json=Response.prototype.json;Response.prototype.json=function(){return json.call(this).then(cleanKeys);};})();
 const SNAPSHOT_PROXY_URL='https://ppdwpqiknepwcnsabhvy.supabase.co/functions/v1/snapshot-proxy';
 // ── CLIENT REQUESTS PROXY (proja-client-request-admin-inbox-v1) ──
 // Project A Edge Function proxy for Project B client_requests admin operations.
@@ -1812,7 +1827,7 @@ function render(){
     +'</div>';
   var _viewLabels={home:'Əsas səhifə',att:'Davamiyyət',cust:'Müştərilər',admin:'Admin',report:'Hesabat',kassa:'Kassa',leads:'CRM / Lead',bron:'Qrup Yerləri',clientRequests:'Müraciətlər',payroll:'Ödənişlər'};
   var h='<a class="skip-link" href="#main-content">Əsas məzmuna keç</a><header class="topbar">'
-    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">payroll-v1.14</small></div>'
+    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">xss-guard-v1</small></div>'
     +'<button id="app-menu-toggle" class="menu-toggle" aria-controls="app-nav" aria-expanded="'+!!S.uiNavOpen+'" onclick="uiToggleMenu()">'
     +'<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>'
     +'<span class="menu-view-label">'+escHtml(_viewLabels[S.view]||'Menyu')+'</span><span class="menu-caption">Menyu</span></button>'
@@ -1831,7 +1846,7 @@ function render(){
     +'<button class="'+(S.view==='bron'?'active':'')+'" onclick="uiCloseMenu(false);sv(\'bron\')">Qrup Yerləri</button>'
     +'<button class="'+(S.view==='clientRequests'?'active':'')+'" onclick="uiCloseMenu(false);sv(\'clientRequests\')">Müraciətlər</button>'
     +'</nav></header><main id="main-content" tabindex="-1" class="content view-'+escHtml(S.view)+(S.view==='cust'&&S.selCust?' is-detail':'')+'">';
-  if(S.err)h+='<div class="errbox">'+S.err+'<br><button onclick="loadAll()" style="margin-top:6px;background:#c62828;color:#fff;border:none;padding:4px 10px;border-radius:5px;cursor:pointer;font-size:12px">Yeniden cehd et</button></div>';
+  if(S.err)h+='<div class="errbox">'+escTxt(S.err)+'<br><button onclick="loadAll()" style="margin-top:6px;background:#c62828;color:#fff;border:none;padding:4px 10px;border-radius:5px;cursor:pointer;font-size:12px">Yeniden cehd et</button></div>';
   h+='<div id="refresh-status"'+(refreshMessages()?'':' hidden')+'>'+refreshMessages()+'</div>';
   if(S.saving)h+='<div class="al al-b"><span class="spin"></span>Saxlanilir...</div>';
   if(S.view==='home')h+=rHome();
@@ -1949,7 +1964,7 @@ function rHome(){
     +'<div class="scard"><div class="snum">'+ew.length+'</div><div class="slbl">Abunə bitir</div></div>'
     +'</div>';
   if(ex.length)h+='<div class="al al-r">'+ex.length+' mustərinin aktiv abunəliyi yoxdur</div>';
-  if(ew.length)h+='<div class="al al-y">Az ders qalan: '+ew.map(function(c){return c.name;}).join(', ')+'</div>';
+  if(ew.length)h+='<div class="al al-y">Az ders qalan: '+ew.map(function(c){return escTxt(c.name);}).join(', ')+'</div>';
   h+='<div class="slabel">'+(isToday?'BU GUN ISTIRAK ETDILER':fmt(viewDate).toUpperCase()+' ISTIRAK ETDILER')+'</div>';
   if(S.selDateLoading)h+='<div class="empty"><span class="spin"></span> Yuklenilir...</div>';
   else if(!ta.length)h+='<div class="empty">'+(isToday?'Hələ heç kim qeydiyyatdan keçməyib':fmt(viewDate)+' tarixində iştirak yoxdur')+'</div>';
@@ -1978,7 +1993,7 @@ function rHome(){
       h+='<div style="display:flex;align-items:center;justify-content:space-between;padding:11px 14px;background:'+(gopen?'#f0faf5':'#fff')+';cursor:pointer" onclick="S.homeSlot=S.homeSlot===\''+gkey+'\' ?null:\''+gkey+'\';render()">';
       h+='<div style="display:flex;align-items:center;gap:10px">';
       h+='<span style="font-size:15px;font-weight:700;color:#1D9E75">'+gtime+'</span>';
-      h+='<span style="font-size:12px;color:#555">'+(instNames.join(', ') || '—')+'</span>';
+      h+='<span style="font-size:12px;color:#555">'+(escTxt(instNames.join(', ')) || '—')+'</span>';
       h+='</div>';
       h+='<div style="display:flex;align-items:center;gap:8px">';
       h+='<span style="background:#1D9E75;color:#fff;border-radius:20px;padding:2px 10px;font-size:12px;font-weight:700">'+gatts.length+' nəfər</span>';
@@ -2048,7 +2063,7 @@ function rAttResults(){
     for(var j=0;j<D.attendances.length;j++){if(D.attendances[j].customer_id===c.id&&D.attendances[j].class_date===td()){done=true;break;}}
     var frozen=sub&&sub.freeze_end&&sub.freeze_end>=td();
     h+='<div class="card"><div class="cleft"><div class="av '+(isP?'av-p':'')+'">'+ini(c.name)+'</div>'
-      +'<div><div class="cid">'+c.id+'</div><div class="cname">'+c.name+'</div><div class="csub">'+c.phone+'</div></div></div>'
+      +'<div><div class="cid">'+c.id+'</div><div class="cname">'+escTxt(c.name)+'</div><div class="csub">'+escTxt(c.phone)+'</div></div></div>'
       +'<div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;justify-content:flex-end">'
       +(frozen?'<span class="badge b-blue">Dondurulub</span>':'')
       +(isP?'<span class="badge b-purple">Partner</span>':'')
@@ -2106,8 +2121,8 @@ function rCustResults(){
       partnerBadge='<span class="badge" style="background:#F3E5F5;color:'+pbColor+';font-size:10px">'+pbTxt+'</span>';
     }
     h+='<div class="card" onclick="selCust(\''+c.id+'\')"><div class="cleft"><div class="av '+(isP?'av-p':'')+'">'+ini(c.name)+'</div>'
-      +'<div><div class="cid">'+c.id+'</div><div class="cname">'+c.name+'</div>'
-      +'<div class="csub">'+c.phone+(c.birth_date?' - '+fmt(c.birth_date):'')+'</div></div></div>'
+      +'<div><div class="cid">'+c.id+'</div><div class="cname">'+escTxt(c.name)+'</div>'
+      +'<div class="csub">'+escTxt(c.phone)+(c.birth_date?' - '+fmt(c.birth_date):'')+'</div></div></div>'
       +'<div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px">'
       +partnerBadge
       +'<span class="badge '+bc+'">'+st.txt+'</span></div></div>';
@@ -2147,8 +2162,8 @@ function rDetail(){
     +'<div class="av" style="width:46px;height:46px;font-size:15px;'+(activS&&activS.is_partner?'background:#EDE7F6;color:#5E35B1':'')+'">'
     +ini(c.name)+'</div><div>'
     +'<div style="font-size:11px;color:#aaa;font-weight:600">'+c.id+'</div>'
-    +'<div style="font-size:17px;font-weight:700">'+c.name+'</div>'
-    +'<div style="font-size:12px;color:#999">'+c.phone+(c.birth_date?' - '+fmt(c.birth_date):'')+'</div></div>'
+    +'<div style="font-size:17px;font-weight:700">'+escTxt(c.name)+'</div>'
+    +'<div style="font-size:12px;color:#999">'+escTxt(c.phone)+(c.birth_date?' - '+fmt(c.birth_date):'')+'</div></div>'
     +'<span class="badge '+bc+'" style="margin-left:auto">'+st.txt+'</span>'
     +'<button class="btn btn-gray btn-sm" onclick="refreshCustomerView()">↻ Yenilə</button>'
     +'<button class="btn btn-gray btn-sm" onclick="S.editCust=\''+c.id+'\';render()">✏ Düzəliş</button>'
@@ -2211,7 +2226,7 @@ function rDetail(){
       var pct=sub.is_partner?0:Math.min(100,Math.round(usedCount/(parseInt(sub.sessions_total)||1)*100));
       var frozen=sub.freeze_end&&sub.freeze_end>=td();
       h+='<div class="subcard"><div style="display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:6px">'
-        +'<div><div style="font-size:13px;font-weight:600">'+sub.program_name+'</div>'
+        +'<div><div style="font-size:13px;font-weight:600">'+escTxt(sub.program_name)+'</div>'
         +'<div style="font-size:11px;color:#999;margin-top:2px">'+fmt(sub.start_date)+' → '+fmt(sub.end_date)+'</div></div>'
         +'<div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px">'
         +'<span class="badge '+bc2+'">'+st2.txt+'</span>'
@@ -2262,7 +2277,7 @@ function rDetail(){
     for(var i=0;i<Math.min(50,atts.length);i++){
       var a=atts[i];
       h+='<div class="attitem"><div><div style="font-size:13px;font-weight:500">'+fmt(a.class_date)+' - '+a.class_time+'</div>'
-        +'<div style="font-size:11px;color:#aaa">'+a.instructor_name+' - '+a.program_name+'</div></div>'
+        +'<div style="font-size:11px;color:#aaa">'+escTxt(a.instructor_name)+' - '+escTxt(a.program_name)+'</div></div>'
         +'<div style="display:flex;align-items:center;gap:6px">'
         +'<span class="badge b-green" style="font-size:11px">'+a.class_time+'</span>'
         +'<button class="btn btn-gray btn-sm" style="color:#C62828;font-size:11px;padding:3px 8px" onclick="deleteAtt(\''+a.id+'\',\''+a.subscription_id+'\',\''+a.class_date+'\')">✕</button>'
@@ -2460,13 +2475,13 @@ function rModalAtt(){
   if(!c)return'';
   var sub=activeSub(c.id,attDateVal)||activeSub(c.id);
   var tOpts='<option value="">— Saat seçin —</option>';var now=new Date();var nowH=now.getHours();for(var i=0;i<TIMES.length;i++){var th=parseInt(TIMES[i]);tOpts+='<option value="'+TIMES[i]+'"'+(th>nowH+1&&attDateVal===td()?' disabled title="Hələ başlamayıb"':'')+'>'+TIMES[i]+'</option>';}
-  var iOpts='<option value="">— Instruktor seçin —</option>';for(var i=0;i<D.instructors.length;i++)iOpts+='<option value="'+D.instructors[i].id+'">'+D.instructors[i].full_name+'</option>';
+  var iOpts='<option value="">— Instruktor seçin —</option>';for(var i=0;i<D.instructors.length;i++)iOpts+='<option value="'+D.instructors[i].id+'">'+escTxt(D.instructors[i].full_name)+'</option>';
   return '<div class="ov" onclick="S.showAtt=false;render()"><div class="modal" onclick="event.stopPropagation()">'
     +'<div class="mtitle">Istirak Qeydiyyati</div>'
     +'<div style="background:#f8faf8;border-radius:9px;padding:10px 12px;margin-bottom:14px">'
     +'<div style="font-size:11px;color:#aaa;font-weight:600">'+c.id+'</div>'
-    +'<div style="font-size:14px;font-weight:700">'+c.name+'</div>'
-    +'<div style="font-size:12px;color:#1D9E75;margin-top:2px">'+(sub?sub.program_name:'')+'</div></div>'
+    +'<div style="font-size:14px;font-weight:700">'+escTxt(c.name)+'</div>'
+    +'<div style="font-size:12px;color:#1D9E75;margin-top:2px">'+(sub?escTxt(sub.program_name):'')+'</div></div>'
     +'<div class="fi-row">'
      +'<div class="fg"><label class="fl">Tarix *</label><input class="fi" id="m-attdate" type="date" value="'+(S.attDate||td())+'" onchange="S.attDate=this.value;render()"></div>'
     +'<div class="fg"><label class="fl">Sinif saati *</label><select class="fs" id="m-time">'+tOpts+'</select></div>'
@@ -2484,7 +2499,7 @@ function rModalFreeze(){
   return '<div class="ov" onclick="S.showFreeze=false;render()"><div class="modal" onclick="event.stopPropagation()">'
     +'<div class="mtitle">Abunəliyi Dondur</div>'
     +'<div style="background:#f8faf8;border-radius:9px;padding:10px 12px;margin-bottom:14px">'
-    +'<div style="font-size:13px;font-weight:600">'+sub.program_name+'</div>'
+    +'<div style="font-size:13px;font-weight:600">'+escTxt(sub.program_name)+'</div>'
     +'<div style="font-size:12px;color:#888">Cari bitmə tarixi: '+fmt(sub.end_date)+'</div></div>'
     +'<div class="fg"><label class="fl">Dondurma müddəti (gün, cəmi 7-dən çox olanda xəbərdarlıq)</label>'
     +'<input class="fi" id="m-fdays" type="number" min="1" max="30" value="7" oninput="updFP()"></div>'
@@ -2499,14 +2514,14 @@ function rAlertModal(){
   var t=S.showAlert.t,cust=S.showAlert.cust,st=S.showAlert.st;
   if(t==='block')return '<div class="ov" onclick="S.showAlert=null;render()"><div class="modal" onclick="event.stopPropagation()">'
     +'<div class="al al-r" style="margin-bottom:11px">Istirak qeydə alinmadi</div>'
-    +'<div style="font-size:14px;font-weight:700;margin-bottom:5px">'+cust.name+'</div>'
+    +'<div style="font-size:14px;font-weight:700;margin-bottom:5px">'+escTxt(cust.name)+'</div>'
     +'<div style="font-size:13px;color:#888;margin-bottom:14px">Aktiv abunəlik yoxdur.</div>'
     +'<div class="mact"><button class="btn btn-g" onclick="S.showAlert=null;render()">Bagla</button></div>'
     +'</div></div>';
   var ac=st.t==='ok'?'al-g':st.t==='warn'?'al-y':'al-r';
   return '<div class="ov" onclick="S.showAlert=null;render()"><div class="modal" onclick="event.stopPropagation()">'
     +'<div class="al '+ac+'" style="margin-bottom:11px">✓ Istirak ugurla qeydə alindi</div>'
-    +'<div style="font-size:14px;font-weight:700;margin-bottom:5px">'+cust.name+'</div>'
+    +'<div style="font-size:14px;font-weight:700;margin-bottom:5px">'+escTxt(cust.name)+'</div>'
     +'<div style="font-size:13px;color:#888">'+st.txt+'</div>'
     +(st.t==='warn'?'<div style="font-size:12px;color:#E65100;margin-top:6px;background:#FFF8E1;padding:7px 10px;border-radius:7px">Az ders qaldi. Abunəni yeniləyin.</div>':'')
     +'<div class="mact"><button class="btn btn-g" onclick="S.showAlert=null;render()">Bagla</button></div>'
@@ -2999,7 +3014,7 @@ function rModalAddBron(){
   var custOpts='<option value="">— Müştəri seç —</option>';
   var sorted=D.customers.slice().sort(function(a,b){return a.name.localeCompare(b.name,'az');});
   for(var i=0;i<sorted.length;i++){
-    custOpts+='<option value="'+sorted[i].id+'">'+sorted[i].name+'</option>';
+    custOpts+='<option value="'+sorted[i].id+'">'+escTxt(sorted[i].name)+'</option>';
   }
   return '<div class="ov" onclick="S.showAddBron=false;render()"><div class="modal" onclick="event.stopPropagation()">'
     +'<div class="mtitle">+ Bron Əlavə Et</div>'
@@ -3091,7 +3106,7 @@ function getBronSearchHTML(sq){
     var badgeClass=r.type==='temp'?'b-blue':'b-green';
     h+='<div style="display:flex;align-items:center;gap:8px;padding:10px 14px;background:'+bg+';border-top:'+(i?'1px solid #f0f0f0':'none')+';font-size:13px">';
     h+='<div style="flex:1;min-width:0">'
-      +'<div style="font-weight:500">'+r.name+'</div>'
+      +'<div style="font-weight:500">'+escTxt(r.name)+'</div>'
       +'<div style="font-size:11px;color:#aaa">'+r.day+' '+r.time+'</div>'
       +'</div>';
     h+='<span class="badge '+badgeClass+'" style="font-size:10px">'+dateLabel+'</span>';
@@ -3137,7 +3152,7 @@ function rModalEditBronEx(){
   for(var d=0;d<6;d++)dOpts+='<option value="'+(d+1)+'"'+((d+1)===ex.day_of_week?' selected':'')+'>'+DAYS_AZ[d]+'</option>';
   return '<div class="ov" onclick="S.showEditBronEx=false;render()"><div class="modal" onclick="event.stopPropagation()">'
     +'<div class="mtitle">✏ Bron Düzəliş</div>'
-    +'<div style="font-size:13px;font-weight:500;margin-bottom:12px">'+ex.temp_customer_name+'</div>'
+    +'<div style="font-size:13px;font-weight:500;margin-bottom:12px">'+escTxt(ex.temp_customer_name)+'</div>'
     +'<div class="fi-row">'
     +'<div class="fg"><label class="fl">Gün</label><select class="fs" id="ebe-day">'+dOpts+'</select></div>'
     +'<div class="fg"><label class="fl">Saat</label><select class="fs" id="ebe-time">'+tOpts+'</select></div>'
@@ -3218,7 +3233,7 @@ function filterBronCusts(){
     (function(cust){
       var el=document.createElement('div');
       el.style.cssText='padding:8px 12px;cursor:pointer;border-bottom:1px solid #f0f0f0;font-size:13px';
-      el.innerHTML=cust.name+'<span style="font-size:10px;color:#aaa;margin-left:6px">'+cust.id+'</span>';
+      el.innerHTML=escTxt(cust.name)+'<span style="font-size:10px;color:#aaa;margin-left:6px">'+cust.id+'</span>';
       el.ontouchstart=function(){this.style.background='#f0faf5';};
       el.onmouseenter=function(){this.style.background='#f0faf5';};
       el.onmouseleave=function(){this.style.background='';};
@@ -3238,7 +3253,7 @@ function selectBronCust(id, name){
   var list=document.getElementById('ab-cust-list');
   if(inp)inp.value=id;
   if(search)search.value=name;
-  if(list)list.innerHTML='<div style="padding:8px 12px;background:#E8F5EE;font-size:13px;border-radius:6px">✓ '+name+'</div>';
+  if(list)list.innerHTML='<div style="padding:8px 12px;background:#E8F5EE;font-size:13px;border-radius:6px">✓ '+escTxt(name)+'</div>';
 }
 function toggleBronType(){
   var type=document.getElementById('ab-type').value;
@@ -3555,7 +3570,8 @@ function warnIfPartnerLimit(custId,custName,attDate){
 }
 var SAT_TIMES=['10:00','11:00','12:00','13:00','14:00','15:00'];
 
-function escQ(s){return(s||'').replace(/\\/g,'\\\\').replace(/'/g,"\\'");}
+// xss-escape-v1: nəticə HTML atributu içindəki '...' JS sətrinə yazılır: əvvəl JS, sonra HTML qaçışı.
+function escQ(s){return escHtml(String(s||'').replace(/\\/g,'\\\\').replace(/'/g,"\\'").replace(/\r/g,'\\r').replace(/\n/g,'\\n').replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029'));}
 
 function getTimesForDay(dow){
   if(dow===null)return null;
@@ -4995,7 +5011,7 @@ function filterTempAddCusts(){
         var el=document.createElement('div');
         var isConverted=lead.status==='converted';
         el.style.cssText='padding:8px 12px;cursor:pointer;border-bottom:1px solid #f0f0f0;font-size:13px'+(isConverted?';opacity:0.5;cursor:default':'');
-        el.innerHTML=escHtml(lead.name||'')+'<span style="font-size:10px;color:#aaa;margin-left:6px">'+(lead.phone||'')+'</span>'+' <span class="badge '+getLeadStatusBadgeClass(lead.status)+'" style="font-size:10px">'+getLeadStatusLabel(lead.status)+'</span>'+(isConverted?'<span style="font-size:10px;color:#C62828;margin-left:4px">(seçilə bilməz)</span>':'');
+        el.innerHTML=escHtml(lead.name||'')+'<span style="font-size:10px;color:#aaa;margin-left:6px">'+(escTxt(lead.phone)||'')+'</span>'+' <span class="badge '+getLeadStatusBadgeClass(lead.status)+'" style="font-size:10px">'+getLeadStatusLabel(lead.status)+'</span>'+(isConverted?'<span style="font-size:10px;color:#C62828;margin-left:4px">(seçilə bilməz)</span>':'');
         if(!isConverted){
           el.onmouseenter=function(){this.style.background='#FFF3E0';};
           el.onmouseleave=function(){this.style.background='';};
@@ -5015,7 +5031,7 @@ function filterTempAddCusts(){
       (function(cust){
         var el=document.createElement('div');
         el.style.cssText='padding:8px 12px;cursor:pointer;border-bottom:1px solid #f0f0f0;font-size:13px';
-        el.innerHTML=cust.name+'<span style="font-size:10px;color:#aaa;margin-left:6px">'+cust.id+'</span>';
+        el.innerHTML=escTxt(cust.name)+'<span style="font-size:10px;color:#aaa;margin-left:6px">'+cust.id+'</span>';
         el.onmouseenter=function(){this.style.background='#f0faf5';};
         el.onmouseleave=function(){this.style.background='';};
         el.onclick=function(){selectTempAddCust(cust.id,cust.name);};
@@ -5825,7 +5841,7 @@ function filterNsbCusts(){
     (function(cust){
       var el=document.createElement('div');
       el.style.cssText='padding:8px 12px;cursor:pointer;border-bottom:1px solid #f0f0f0;font-size:13px';
-      el.innerHTML=cust.name+'<span style="font-size:10px;color:#aaa;margin-left:6px">'+cust.id+'</span>';
+      el.innerHTML=escTxt(cust.name)+'<span style="font-size:10px;color:#aaa;margin-left:6px">'+cust.id+'</span>';
       el.onmouseenter=function(){this.style.background='#f0faf5';};
       el.onmouseleave=function(){this.style.background='';};
       el.onclick=function(){selectNsbCust(cust.id,cust.name);};
@@ -6791,7 +6807,7 @@ function rPartnerRecon(){
       for(var gi=0;gi<progKeys.length;gi++){
         var pg=p.progs[progKeys[gi]];
         h+='<div style="background:#f5f5f5;border-radius:7px;padding:6px 10px;font-size:12px">'
-          +'<b>'+pg.name+'</b>: '+pg.count+' dərs × '+pg.price.toFixed(0)+' ₼ = <b>'+pg.total.toFixed(0)+' ₼</b></div>';
+          +'<b>'+escTxt(pg.name)+'</b>: '+pg.count+' dərs × '+pg.price.toFixed(0)+' ₼ = <b>'+pg.total.toFixed(0)+' ₼</b></div>';
       }
       h+='</div>';
     }
@@ -6815,7 +6831,7 @@ function rPartnerRecon(){
         +'<div style="font-weight:500">'+fmt(dk)+'</div>'
         +'<div style="text-align:center;color:#555">'+day.count+'</div>'
         +'<div style="text-align:right;font-weight:600;color:#1D9E75">'+day.total.toFixed(2)+' ₼</div>'
-        +'<div style="font-size:11px;color:#888;padding-left:8px">'+nameList+'</div>'
+        +'<div style="font-size:11px;color:#888;padding-left:8px">'+escTxt(nameList)+'</div>'
         +'</div>';
     }
     // Total row
@@ -7071,8 +7087,8 @@ function rIzleme(){
       var endDate=item.s.end_date?fmt(item.s.end_date):'—';
       var remaining=item.s.is_partner?'∞':(item.realRemaining!==undefined?item.realRemaining:item.s.remaining);
       t+='<div style="display:grid;grid-template-columns:'+cols+';padding:9px 14px;background:'+bg+';border-top:1px solid #f0f0f0;font-size:13px;cursor:pointer;min-width:600px" onclick="selCust(\''+item.c.id+'\')">'
-        +'<div><div style="font-weight:500">'+item.c.name+'</div><div style="font-size:10px;color:#aaa">'+item.c.id+'</div></div>'
-        +'<div style="color:#666;font-size:12px;display:flex;align-items:center">'+( item.c.phone||'—')+'</div>'
+        +'<div><div style="font-weight:500">'+escTxt(item.c.name)+'</div><div style="font-size:10px;color:#aaa">'+item.c.id+'</div></div>'
+        +'<div style="color:#666;font-size:12px;display:flex;align-items:center">'+( escTxt(item.c.phone)||'—')+'</div>'
         +'<div style="text-align:center;color:#666;display:flex;align-items:center;justify-content:center"><span class="badge b-gray" style="font-size:11px">'+paket+'</span></div>'
         +'<div style="text-align:right;color:#666;display:flex;align-items:center;justify-content:flex-end">'+endDate+'</div>'
         +'<div style="text-align:right;color:#666;display:flex;align-items:center;justify-content:flex-end">'+( item.last?fmt(item.last):'—')+'</div>'
@@ -7109,7 +7125,7 @@ function rIzleme(){
         var dbg=di%2===0?'#fff':'#FFFDE7';
         var rrDisplay=item.s.is_partner?'∞':(item.freshRemaining!==null?item.freshRemaining:'—');
         h+='<div style=\"display:grid;grid-template-columns:'+driftCols+';padding:8px 12px;background:'+dbg+';border-top:1px solid #F9A825;font-size:12px;cursor:pointer;min-width:480px\" onclick=\"selCust(\''+item.c.id+'\')\">'+
-          '<div><div style=\"font-weight:500\">'+item.c.name+'</div><div style=\"font-size:10px;color:#aaa\">'+item.c.id+'</div></div>'+
+          '<div><div style=\"font-weight:500\">'+escTxt(item.c.name)+'</div><div style=\"font-size:10px;color:#aaa\">'+item.c.id+'</div></div>'+
           '<div style=\"display:flex;align-items:center\"><span class=\"badge b-gray\" style=\"font-size:11px\">'+(item.s.program_id||'—')+'</span></div>'+
           '<div style=\"text-align:right;display:flex;align-items:center;justify-content:flex-end;color:#C62828;font-weight:600\">'+(item.s.end_date?fmt(item.s.end_date):'—')+'</div>'+
           '<div style=\"text-align:right;display:flex;align-items:center;justify-content:flex-end\"><span style=\"font-size:10px;background:#FFCC80;color:#E65100;border-radius:8px;padding:2px 6px\">is_active=true</span></div>'+
@@ -7135,7 +7151,7 @@ function rIzleme(){
     h+='<div style="margin-bottom:8px;border:1px solid #eaeaea;border-radius:10px;overflow:hidden">'
       +'<div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;background:'+(isOpen?sec.bg:'#fff')+';cursor:pointer" onclick="S.selIzleme='+(isOpen?'null':"'"+sec.key+"'")+';render()">'
       +'<div style="display:flex;align-items:center;gap:10px">'
-      +'<span style="font-size:12px;font-weight:700;color:'+sec.color+'">'+sec.label+'</span>'
+      +'<span style="font-size:12px;font-weight:700;color:'+sec.color+'">'+escTxt(sec.label)+'</span>'
       +'<span style="background:'+sec.color+';color:#fff;border-radius:20px;padding:2px 9px;font-size:11px;font-weight:700">'+sec.list.length+'</span>'
       +'</div>'
       +'<span style="color:'+sec.color+';font-size:14px">'+(isOpen?'▲':'▼')+'</span>'
@@ -7779,7 +7795,7 @@ function rMovementResults(){
     var r='<div style="font-size:11px;color:#888;margin-bottom:6px">İlk dəfə studio abunəliyi açılan müştərilər</div>';
     for(var i=0;i<d.newSubs.length;i++){
       var x=d.newSubs[i];
-      r+='<div class="attitem"><span style="font-weight:500;font-size:13px">'+x.name+'</span>'
+      r+='<div class="attitem"><span style="font-weight:500;font-size:13px">'+escTxt(x.name)+'</span>'
         +'<span style="font-size:11px;color:#888">'+fmt(x.startDate)+'</span></div>';
     }
     return r;
@@ -7801,7 +7817,7 @@ function rMovementResults(){
       for(var i=0;i<bList.length;i++){
         var x=bList[i];
         var gapTxt=x.gap<=0?'erkən':(x.gap+' gün fasilə');
-        r+='<div class="attitem"><span style="font-weight:500;font-size:13px">'+x.name+'</span>'
+        r+='<div class="attitem"><span style="font-weight:500;font-size:13px">'+escTxt(x.name)+'</span>'
           +'<span style="font-size:11px;color:#888">'+fmt(x.prevEnd)+' → '+fmt(x.newStart)+' <em style="color:#aaa">('+gapTxt+')</em></span></div>';
       }
     }
@@ -7816,7 +7832,7 @@ function rMovementResults(){
       +(lostWithBron?' — <b>'+lostWithBron+' müştərinin aktiv bronu saxlanılır.</b>':'')+'</div>';
     for(var i=0;i<d.lost.length;i++){
       var x=d.lost[i];
-      r+='<div class="attitem"><span style="font-weight:500;font-size:13px">'+x.name+'</span>'
+      r+='<div class="attitem"><span style="font-weight:500;font-size:13px">'+escTxt(x.name)+'</span>'
         +'<span style="display:flex;align-items:center;gap:6px">'
         +(x.hasBron?'<span class="badge b-blue" style="font-size:10px">📅 bron saxlanılıb</span>':'')
         +'<span style="font-size:11px;color:#888">son: '+fmt(x.lastEnd)+'</span>'
@@ -7831,7 +7847,7 @@ function rMovementResults(){
     var r='<div style="font-size:11px;color:#888;margin-bottom:6px">İlk dəfə ROTG/ROTI giriş edən müştərilər</div>';
     for(var i=0;i<d.newSingle.length;i++){
       var x=d.newSingle[i];
-      r+='<div class="attitem"><span style="font-weight:500;font-size:13px">'+x.name+'</span>'
+      r+='<div class="attitem"><span style="font-weight:500;font-size:13px">'+escTxt(x.name)+'</span>'
         +'<span style="font-size:11px;color:#888">'+fmt(x.firstDate)+'</span></div>';
     }
     return r;
@@ -7843,7 +7859,7 @@ function rMovementResults(){
     var r='<div style="font-size:11px;color:#888;margin-bottom:6px">İlk dəfə ROF/RPP/RPS giriş edən müştərilər</div>';
     for(var i=0;i<d.newPartner.length;i++){
       var x=d.newPartner[i];
-      r+='<div class="attitem"><span style="font-weight:500;font-size:13px">'+x.name+'</span>'
+      r+='<div class="attitem"><span style="font-weight:500;font-size:13px">'+escTxt(x.name)+'</span>'
         +'<span style="font-size:11px;color:#888">'+fmt(x.firstDate)+'</span></div>';
     }
     return r;
@@ -7855,7 +7871,7 @@ function rMovementResults(){
     var r='<div style="font-size:11px;color:#888;margin-bottom:6px">Əvvəl tək giriş/partner, bu ay studio abunəliyi açanlar (eyni günlük giriş daxildir)</div>';
     for(var i=0;i<d.converted.length;i++){
       var x=d.converted[i];
-      r+='<div class="attitem"><span style="font-weight:500;font-size:13px">'+x.name+'</span>'
+      r+='<div class="attitem"><span style="font-weight:500;font-size:13px">'+escTxt(x.name)+'</span>'
         +'<span style="font-size:11px;color:#888">abunə: '+fmt(x.firstSubStart)+'</span></div>';
     }
     return r;
@@ -8208,13 +8224,13 @@ function rAdminList(kind){
     st.data.forEach(function(r){
       h+='<div class="attitem" style="flex-wrap:wrap;gap:6px"><div>'+listCustomerLink(r.id,r.name)
         +'<div style="font-size:11px;color:#888;margin-top:3px">'+r.slots.map(function(x){return (DAYS_AZ[x.day-1]||x.day)+' '+escHtml(x.time);}).join(', ')+'</div></div>'
-        +'<div style="text-align:right">'+(r.slots.some(function(x){return x.source==='single';})?'<span class="badge b-gray">tək dərs</span> ':'')+(r.slots.some(function(x){return x.source==='partner';})?'<span class="badge b-gray">partnyor</span> ':'')+'<span class="badge b-orange">'+r.reason+'</span>'+(r.lastEnd?'<div style="font-size:11px;color:#aaa">son bitmə '+fmt(r.lastEnd)+'</div>':'')+'</div></div>';
+        +'<div style="text-align:right">'+(r.slots.some(function(x){return x.source==='single';})?'<span class="badge b-gray">tək dərs</span> ':'')+(r.slots.some(function(x){return x.source==='partner';})?'<span class="badge b-gray">partnyor</span> ':'')+'<span class="badge b-orange">'+escTxt(r.reason)+'</span>'+(r.lastEnd?'<div style="font-size:11px;color:#aaa">son bitmə '+fmt(r.lastEnd)+'</div>':'')+'</div></div>';
     });
     return h;
   }
   var marks=st.marks||{},done={dup_confirm:[],dup_dismiss:[]},seen={};
   function btn(key,action,label,cls){
-    return '<button class="btn '+cls+' btn-sm" onclick="markDuplicate(\''+escHtml(key)+'\',\''+action+'\')" '+(st.saving?'disabled':'')+'>'+label+'</button> ';
+    return '<button class="btn '+cls+' btn-sm" onclick="markDuplicate(\''+escHtml(key)+'\',\''+action+'\')" '+(st.saving?'disabled':'')+'>'+escTxt(label)+'</button> ';
   }
   function card(g,foot){
     return '<div style="border:1px solid #eee;border-radius:8px;padding:8px 10px;margin-bottom:6px">'
@@ -8367,7 +8383,7 @@ function rAdmin(){
       var ac=allAccts[i];
       var typeLabel={cash:'Nağd',bank:'Bank',card:'Kart'}[ac.type]||ac.type||'';
       h+='<div class="attitem">'
-        +'<div><div style="font-size:13px;font-weight:600">'+ac.name+'</div>'
+        +'<div><div style="font-size:13px;font-weight:600">'+escTxt(ac.name)+'</div>'
         +'<div style="font-size:11px;color:#888">'+ac.id+' · '+typeLabel+'</div></div>'
         +'<div style="font-size:14px;font-weight:700;color:#1D9E75">'+toNum(ac.balance,0).toFixed(2)+' ₼</div>'
         +'</div>';
@@ -8599,7 +8615,7 @@ function rKassaImport(){
   }
 
   if(imp.error){
-    h+='<div style="color:#C62828;padding:8px;background:#ffebee;border-radius:6px;font-size:13px">⚠ '+imp.error+'</div>';
+    h+='<div style="color:#C62828;padding:8px;background:#ffebee;border-radius:6px;font-size:13px">⚠ '+escTxt(imp.error)+'</div>';
   }
 
   if(!imp.rows){h+='</div>';return h;}
@@ -8636,14 +8652,14 @@ function rKassaImport(){
   h+='<div style="font-size:12px;color:#666;margin-bottom:6px"><b>Hesab bölgüsü:</b></div>';
   var acctMap={};for(var i=0;i<(D.accounts||[]).length;i++)acctMap[D.accounts[i].id]=D.accounts[i].name;
   h+='<div style="font-size:12px;margin-bottom:14px">';
-  for(var aid in byAcct)h+='<span style="margin-right:14px">'+(acctMap[aid]||aid)+': <b>'+byAcct[aid]+'</b></span>';
+  for(var aid in byAcct)h+='<span style="margin-right:14px">'+escTxt(acctMap[aid]||aid)+': <b>'+byAcct[aid]+'</b></span>';
   h+='</div>';
 
   // By year
   h+='<div style="font-size:12px;color:#666;margin-bottom:6px"><b>İl bölgüsü:</b></div>';
   h+='<div style="font-size:12px;margin-bottom:14px">';
   var yrs=Object.keys(byYear).sort();
-  for(var i=0;i<yrs.length;i++)h+='<span style="margin-right:14px">'+yrs[i]+': <b>'+byYear[yrs[i]]+'</b></span>';
+  for(var i=0;i<yrs.length;i++)h+='<span style="margin-right:14px">'+escTxt(yrs[i])+': <b>'+byYear[yrs[i]]+'</b></span>';
   h+='</div>';
 
   // By category — collapsible
@@ -8654,7 +8670,7 @@ function rKassaImport(){
     var parts=catKeys[i].split('|');
     var t=parts[0],c=parts[1];
     var color=t==='income'?'#1D9E75':'#C62828';
-    h+='<div style="display:flex;justify-content:space-between;padding:3px 0;border-bottom:1px dotted #eee"><span><span style="color:'+color+'">●</span> '+c+'</span><span><b>'+byCat[catKeys[i]]+'</b></span></div>';
+    h+='<div style="display:flex;justify-content:space-between;padding:3px 0;border-bottom:1px dotted #eee"><span><span style="color:'+color+'">●</span> '+escTxt(c)+'</span><span><b>'+byCat[catKeys[i]]+'</b></span></div>';
   }
   h+='</div></details>';
 
@@ -8685,7 +8701,7 @@ function rKassaImport(){
 
   if(imp.importErrors&&imp.importErrors.length){
     h+='<details style="margin-bottom:10px"><summary style="cursor:pointer;color:#C62828;font-size:13px;font-weight:600">⚠ '+imp.importErrors.length+' xəta ▼</summary><div style="font-size:11px;max-height:200px;overflow:auto;background:#ffebee;padding:8px;border-radius:6px;margin-top:6px">';
-    for(var i=0;i<Math.min(imp.importErrors.length,30);i++)h+='<div>'+imp.importErrors[i]+'</div>';
+    for(var i=0;i<Math.min(imp.importErrors.length,30);i++)h+='<div>'+escTxt(imp.importErrors[i])+'</div>';
     h+='</div></details>';
   }
 
@@ -8980,7 +8996,7 @@ function rModalSingleAtt(){
   for(var i=0;i<D.customers.length;i++){if(D.customers[i].id===S.singleCust){c=D.customers[i];break;}}
   if(!c)return'';
   var saAcctOpts='<option value="">— Hesab seçin —</option>';
-  if(D.accounts){for(var ai=0;ai<D.accounts.length;ai++){var acc=D.accounts[ai];if(isRealPaymentAccount(acc)){var acSel=(S.singleAttAcctId===acc.id)?' selected':'';saAcctOpts+='<option value="'+acc.id+'"'+acSel+'>'+acc.name+'</option>';}}}  
+  if(D.accounts){for(var ai=0;ai<D.accounts.length;ai++){var acc=D.accounts[ai];if(isRealPaymentAccount(acc)){var acSel=(S.singleAttAcctId===acc.id)?' selected':'';saAcctOpts+='<option value="'+acc.id+'"'+acSel+'>'+escTxt(acc.name)+'</option>';}}}  
   // Build prog options — restore selected from state
   var progOpts='<option value="">— Proqram seçin —</option>';
   var saDateVal=S.singleAttDate||td();
@@ -8994,12 +9010,12 @@ function rModalSingleAtt(){
     progOpts+='<option value="'+p.id+'"'+sel+' data-price="'+displayPrice+'" data-partner="'+(p.is_partner?'1':'0')+'" data-name="'+escHtml(p.name)+'">'+escHtml(p.name)+' — '+displayPrice+' AZN</option>';
   }
   var tOpts2='<option value="">— Saat seçin —</option>';var now2=new Date();var nowH2=now2.getHours();for(var i=0;i<TIMES.length;i++){var th2=parseInt(TIMES[i]);var isFuture2=saDateVal===td()&&th2>nowH2+1;tOpts2+='<option value="'+TIMES[i]+'"'+(isFuture2?' disabled title="Hələ başlamayıb"':'')+'>'+TIMES[i]+'</option>';}
-  var iOpts='<option value="">— Instruktor seçin —</option>';for(var i=0;i<D.instructors.length;i++)iOpts+='<option value="'+D.instructors[i].id+'">'+D.instructors[i].full_name+'</option>';
+  var iOpts='<option value="">— Instruktor seçin —</option>';for(var i=0;i<D.instructors.length;i++)iOpts+='<option value="'+D.instructors[i].id+'">'+escTxt(D.instructors[i].full_name)+'</option>';
   return '<div class="ov" onclick="S.showSingleAtt=false;S.singleAttProgId=null;S.singleAttDate=null;S.singleAttAcctId=null;S.singleAttDue=null;S.singleAttPaid=null;render()"><div class="modal" onclick="event.stopPropagation()">'
     +'<div class="mtitle">Tək Giriş Qeydiyyatı</div>'
     +'<div style="background:#f8faf8;border-radius:9px;padding:10px 12px;margin-bottom:14px">'
     +'<div style="font-size:11px;color:#aaa;font-weight:600">'+c.id+'</div>'
-    +'<div style="font-size:14px;font-weight:700">'+c.name+'</div></div>'
+    +'<div style="font-size:14px;font-weight:700">'+escTxt(c.name)+'</div></div>'
     +'<div class="fg"><label class="fl">Proqram *</label><select class="fs" id="sa-prog" onchange="S.singleAttProgId=this.value;updateSingleProgram()">'+progOpts+'</select></div>'
     +'<div class="fg"><label class="fl">Tarix *</label><input class="fi" id="sa-date" type="date" value="'+(S.singleAttDate||td())+'" onchange="changeSingleAttDate(this.value)"></div>'
     +'<div class="fi-row">'
@@ -9048,7 +9064,7 @@ async function updateSingleProgram(){
     var acctName=acctId;
     for(var i=0;i<(D.accounts||[]).length;i++){if(D.accounts[i].id===acctId){acctName=D.accounts[i].name;break;}}
     if(acctSel){acctSel.disabled=true;acctSel.value=acctId;}
-    if(hint){hint.innerHTML='Partner proqramı — <b>'+acctName+'</b> hesabına avtomatik yazılır';hint.style.display='block';}
+    if(hint){hint.innerHTML='Partner proqramı — <b>'+escTxt(acctName)+'</b> hesabına avtomatik yazılır';hint.style.display='block';}
   } else {
     if(prog.id!=='RTEST')S.singleAttAcctId=null; // manual seçim üçün sıfırla
     if(acctSel)acctSel.disabled=false;
@@ -9340,9 +9356,9 @@ function rModalEditCust(){
   return '<div class="ov" onclick="S.editCust=null;render()"><div class="modal" onclick="event.stopPropagation()">'
     +'<div class="mtitle">✏ Müştəri Məlumatları</div>'
     +'<div style="font-size:11px;color:#aaa;font-weight:600;margin-bottom:12px">'+c.id+'</div>'
-    +'<div class="fg"><label class="fl">Soyad Ad *</label><input class="fi" id="ec-name" value="'+(c.name||'')+'"></div>'
+    +'<div class="fg"><label class="fl">Soyad Ad *</label><input class="fi" id="ec-name" value="'+(escTxt(c.name)||'')+'"></div>'
     +'<div class="fi-row">'
-    +'<div class="fg"><label class="fl">Telefon *</label><input class="fi" id="ec-phone" value="'+(c.phone||'')+'" placeholder="+994501234567 və ya +905551112233" required></div>'
+    +'<div class="fg"><label class="fl">Telefon *</label><input class="fi" id="ec-phone" value="'+(escTxt(c.phone)||'')+'" placeholder="+994501234567 və ya +905551112233" required></div>'
     +'<div class="fg"><label class="fl">Doğum tarixi *</label><input class="fi" id="ec-birth" type="date" value="'+(c.birth_date||'')+'" required></div>'
     +'</div>'
     +'<div class="mact"><button class="btn btn-gray" onclick="S.editCust=null;render()">Ləğv et</button>'
@@ -9804,7 +9820,7 @@ function rKassa(){
     var bal=balances[a.id]||0;
     var icon=a.type==='cash'?'💵':a.type==='bank'?'🏦':'💳';
     h+='<div class="scard"><div class="snum" style="font-size:18px;color:'+(bal>=0?'#222':'#C62828')+'">'+(bal>=0?'':'-')+Math.abs(bal).toFixed(0)+' ₼</div>'
-      +'<div class="slbl">'+icon+' '+a.name+'</div></div>';
+      +'<div class="slbl">'+icon+' '+escTxt(a.name)+'</div></div>';
   }
   h+='</div>';
 
@@ -9934,7 +9950,7 @@ function rModalPayTxn(){
     var list=(D.accounts||[]).filter(function(a){return isManualTxnAccount(a)&&a.id!=='ACC007';});
     var has=list.some(function(a){return a.id===txn.account_id;});
     if(!has)opts+='<option value="">— hesab seçin —</option>';
-    for(var i=0;i<list.length;i++)opts+='<option value="'+list[i].id+'"'+(list[i].id===txn.account_id?' selected':'')+'>'+list[i].name+'</option>';
+    for(var i=0;i<list.length;i++)opts+='<option value="'+list[i].id+'"'+(list[i].id===txn.account_id?' selected':'')+'>'+escTxt(list[i].name)+'</option>';
   }
   return '<div class="ov" onclick="S.payTxnId=null;render()"><div class="modal" onclick="event.stopPropagation()">'
     +'<div class="mtitle">💳 '+(txn.type==='income'?'Daxil olmanı təsdiqlə':'Ödə')+'</div>'
@@ -9960,11 +9976,11 @@ function rTxnRows(txnList, acctMap){
     var acctName=t.type==='transfer'?(acctMap[t.account_id]||'?')+' → '+(acctMap[t.to_account_id]||'?'):(t.account_id?(acctMap[t.account_id]||'?'):'seçilməyib');
     h+='<div style="display:grid;grid-template-columns:'+cols+';padding:9px 14px;background:'+bg+';border-top:'+(i?'1px solid #f0f0f0':'none')+';font-size:13px;align-items:center">'
       +'<div style="color:#888;font-size:12px">'+fmt(t.date)+'</div>'
-      +'<div><div style="font-weight:500">'+(t.description||t.category)+'</div>'
-      +'<div style="font-size:11px;color:#aaa">'+t.category+'</div>'
+      +'<div><div style="font-weight:500">'+(escTxt(t.description)||escTxt(t.category))+'</div>'
+      +'<div style="font-size:11px;color:#aaa">'+escTxt(t.category)+'</div>'
       +fmtTxnActorHtml(t)
       +'</div>'
-      +'<div style="font-size:12px;color:#555">'+acctName+'</div>'
+      +'<div style="font-size:12px;color:#555">'+escTxt(acctName)+'</div>'
       +'<div style="text-align:right;font-weight:600;color:'+amtColor+'">'+amtSign+Math.abs(parseFloat(t.amount||0)).toFixed(2)+' ₼</div>'
       +'<div style="display:flex;gap:4px;justify-content:flex-end">'
       +(t.status==='pending'?'<button class="btn btn-g btn-sm" style="font-size:10px" onclick="S.payTxnId=\''+t.id+'\';render()">'+(t.type==='income'?'Təsdiqlə':'Ödə')+'</button>':'')
@@ -10038,7 +10054,7 @@ function rKassaTxns(txns, accounts){
   }
   h+='<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">';
   h+='<select class="fs" style="flex:1;min-width:120px" id="kassa-account" onchange="S.kassaFilter.account=this.value;render()"><option value="">Bütün hesablar</option>';
-  for(var i=0;i<accounts.length;i++){var a=accounts[i];h+='<option value="'+a.id+'"'+(f.account===a.id?' selected':'')+'>'+a.name+'</option>';}
+  for(var i=0;i<accounts.length;i++){var a=accounts[i];h+='<option value="'+a.id+'"'+(f.account===a.id?' selected':'')+'>'+escTxt(a.name)+'</option>';}
   h+='</select>';
   h+='<select class="fs" style="flex:1;min-width:110px" onchange="S.kassaFilter.txnType=this.value;render()"><option value="">Bütün növlər</option>'
     +'<option value="income"'+(f.txnType==='income'?' selected':'')+'>Mədaxil ↑</option>'
@@ -10046,7 +10062,7 @@ function rKassaTxns(txns, accounts){
     +'<option value="transfer"'+(f.txnType==='transfer'?' selected':'')+'>Transfer ⇄</option>'
     +'</select>';
   h+='<select class="fs" style="flex:1;min-width:130px" id="kassa-category" onchange="S.kassaFilter.category=this.value;render()"><option value="">Bütün kateqoriyalar</option>';
-  for(var i=0;i<catList.length;i++)h+='<option value="'+catList[i]+'"'+(f.category===catList[i]?' selected':'')+'>'+catList[i]+'</option>';
+  for(var i=0;i<catList.length;i++)h+='<option value="'+escTxt(catList[i])+'"'+(f.category===catList[i]?' selected':'')+'>'+escTxt(catList[i])+'</option>';
   h+='</select>';
   h+='</div>';
   // Text search + customer search row
@@ -10133,7 +10149,7 @@ function rKassaAccounts(accounts,balances){
     var bal=balances[a.id]||0;
     var bg=i%2===0?'#fff':'#fafcfa';
     h+='<div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;background:'+bg+';border-top:'+(i?'1px solid #f0f0f0':'none')+'">'
-      +'<div><div style="font-weight:600">'+a.name+'</div><div style="font-size:11px;color:#aaa">'+a.type+'</div></div>'
+      +'<div><div style="font-weight:600">'+escTxt(a.name)+'</div><div style="font-size:11px;color:#aaa">'+a.type+'</div></div>'
       +'<div style="font-weight:700;font-size:16px;color:'+(bal>=0?'#1D9E75':'#C62828')+'">'+bal.toFixed(2)+' ₼</div>'
       +'</div>';
   }
@@ -10278,7 +10294,7 @@ function rKassaZClose(liveTxns,accounts,balances){
     h+='<div style="font-size:13px;background:'+(dk===0&&db===0?'#e8f5e9':'#fff3cd')+';padding:8px 12px;border-radius:8px">'
       +'✓ Bağlanıb — Kassa fərqi: <b style="color:'+(dk===0?'#1D9E75':dk>0?'#1565C0':'#C62828')+'">'+(dk>=0?'+':'')+dk.toFixed(2)+' ₼</b>'
       +'&nbsp;|&nbsp;Bank fərqi: <b style="color:'+(db===0?'#1D9E75':db>0?'#1565C0':'#C62828')+'">'+(db>=0?'+':'')+db.toFixed(2)+' ₼</b>'
-      +(selClose.note?'<br><span style="font-size:11px;color:#888">'+selClose.note+'</span>':'')
+      +(selClose.note?'<br><span style="font-size:11px;color:#888">'+escTxt(selClose.note)+'</span>':'')
       +'</div>';
     h+='<button class="btn btn-gray btn-sm" style="color:#C62828" onclick="deleteZClose(\''+selClose.id+'\')">Bağlamanı Ləğv et</button>';
   } else {
@@ -10312,7 +10328,7 @@ function rKassaZClose(liveTxns,accounts,balances){
         +'</div>'
         +'<div style="text-align:right;color:#555">'+parseFloat(c.expected_bank||0).toFixed(0)+' ₼</div>'
         +'<div style="text-align:right;font-weight:600;color:'+(db2===0?'#1D9E75':db2>0?'#1565C0':'#C62828')+'">'+(db2>=0?'+':'')+db2.toFixed(2)+' ₼</div>'
-        +'<div style="font-size:11px;color:#aaa">'+(c.note||'')+'</div>'
+        +'<div style="font-size:11px;color:#aaa">'+(escTxt(c.note)||'')+'</div>'
         +'</div>';
     }
     h+='</div>';
@@ -10501,13 +10517,13 @@ function getPartnerReceivableAccountId(programId){
 // Build category picker HTML (custom searchable dropdown)
 function rCatPicker(pickerId,cats,currentVal){
   var opts='';
-  for(var i=0;i<cats.length;i++)opts+='<div class="cpick-opt" onmousedown="event.preventDefault()" onclick="selectCat(\''+pickerId+'\',\''+cats[i]+'\')">'+cats[i]+'</div>';
+  for(var i=0;i<cats.length;i++)opts+='<div class="cpick-opt" onmousedown="event.preventDefault()" onclick="selectCat(\''+pickerId+'\',\''+escQ(cats[i])+'\')">'+escTxt(cats[i])+'</div>';
   return '<div style="position:relative" id="'+pickerId+'-wrap">'
-    +'<input class="fi" id="'+pickerId+'-input" autocomplete="off" placeholder="— Seçin —" value="'+(currentVal||'')+'"'
+    +'<input class="fi" id="'+pickerId+'-input" autocomplete="off" placeholder="— Seçin —" value="'+(escTxt(currentVal)||'')+'"'
     +' onfocus="openCatPicker(\''+pickerId+'\')"'
     +' oninput="filterCatPicker(\''+pickerId+'\')"'
     +' onblur="closeCatPicker(\''+pickerId+'\')">'
-    +'<input type="hidden" id="'+pickerId+'" value="'+(currentVal||'')+'">'
+    +'<input type="hidden" id="'+pickerId+'" value="'+(escTxt(currentVal)||'')+'">'
     +'<div id="'+pickerId+'-list" style="display:none;position:absolute;top:100%;left:0;right:0;background:#fff;border:1px solid #ddd;border-radius:8px;max-height:200px;overflow-y:auto;z-index:1000;box-shadow:0 4px 16px rgba(0,0,0,0.12)">'+opts+'</div>'
     +'</div>';
 }
@@ -10567,7 +10583,7 @@ function updateCatPickerOpts(id,cats){
   var hid=document.getElementById(id);
   if(!list)return;
   var opts='';
-  for(var i=0;i<cats.length;i++)opts+='<div class="cpick-opt" onmousedown="event.preventDefault()" onclick="selectCat(\''+id+'\',\''+cats[i]+'\')">'+cats[i]+'</div>';
+  for(var i=0;i<cats.length;i++)opts+='<div class="cpick-opt" onmousedown="event.preventDefault()" onclick="selectCat(\''+id+'\',\''+escQ(cats[i])+'\')">'+escTxt(cats[i])+'</div>';
   list.innerHTML=opts;
   if(inp)inp.value='';
   if(hid)hid.value='';
@@ -10823,8 +10839,8 @@ function audUserOptions(a){
 function rAuditLog(){
   var a=audState();
   if(!a.users)setTimeout(audLoadUsers,0);
-  function chip(on,label,click){return '<button type="button" class="aud-chip'+(on?' on':'')+'" aria-pressed="'+on+'" onclick="'+click+'">'+label+'</button>';}
-  function field(label,control){return '<label class="aud-field"><span>'+label+'</span>'+control+'</label>';}
+  function chip(on,label,click){return '<button type="button" class="aud-chip'+(on?' on':'')+'" aria-pressed="'+on+'" onclick="'+click+'">'+escTxt(label)+'</button>';}
+  function field(label,control){return '<label class="aud-field"><span>'+escTxt(label)+'</span>'+control+'</label>';}
   var h='<div id="aud-root"><div id="aud-filters">';
   h+='<div class="aud-chips" role="group" aria-label="Dövr">'+AUD_PERIODS.map(function(p){return chip(a.period===p[0],p[1],'audSet(\'period\',\''+p[0]+'\')');}).join('')+'</div>';
   if(a.period==='range'){
@@ -11016,10 +11032,10 @@ function rModalAddTxn(){
   var accounts=D.accounts||[];
   // Income/expense: ACC001, ACC003, ACC004, ACC007
   var acctOpts='<option value="">— Hesab seçin —</option>';
-  for(var i=0;i<accounts.length;i++){if(isManualTxnAccount(accounts[i]))acctOpts+='<option value="'+accounts[i].id+'">'+accounts[i].name+'</option>';}
+  for(var i=0;i<accounts.length;i++){if(isManualTxnAccount(accounts[i]))acctOpts+='<option value="'+accounts[i].id+'">'+escTxt(accounts[i].name)+'</option>';}
   // Transfer target: all operational accounts including ACC002, ACC005, ACC006
   var acctOptsTransfer='<option value="">— Hesab seçin —</option>';
-  for(var i=0;i<accounts.length;i++){if(isTransferAccount(accounts[i]))acctOptsTransfer+='<option value="'+accounts[i].id+'">'+accounts[i].name+'</option>';}
+  for(var i=0;i<accounts.length;i++){if(isTransferAccount(accounts[i]))acctOptsTransfer+='<option value="'+accounts[i].id+'">'+escTxt(accounts[i].name)+'</option>';}
   var acctOpts2=acctOptsTransfer.replace('— Hesab seçin —','— Hədəf hesab —');
 
   return '<div class="ov" onclick="S.showAddTxn=false;render()"><div class="modal" onclick="event.stopPropagation()">'
@@ -11170,7 +11186,7 @@ function rModalEditTxn(){
     +'</div>'
     +'<div class="fg"><label class="fl">Hesab</label><select class="fs" id="et-acct">'+acctOpts+'</select></div>'
     +'<div class="fg"><label class="fl">Status</label><select class="fs" id="et-status">'+statusOpts+'</select></div>'
-    +'<div class="fg"><label class="fl">Açıqlama</label><input class="fi" id="et-desc" value="'+(txn.description||'')+'"></div>'
+    +'<div class="fg"><label class="fl">Açıqlama</label><input class="fi" id="et-desc" value="'+(escTxt(txn.description)||'')+'"></div>'
     +'<div class="fg" id="et-staff-row" style="'+(isPayrollCategory(txn.category)?'display:block':'display:none')+'" ><label class="fl">İşçi / Ödəniş alacaq <span style=\'color:#C62828\'>*</span></label>'
     +'<select class="fs" id="et-staff">'+getStaffPickerHtml(txn.staff_member_id||'')+'</select></div>'
     +'<div class="mact"><button class="btn btn-gray" onclick="S.editTxnId=null;render()">Ləğv et</button>'
@@ -11382,12 +11398,12 @@ function rModalSubPayment(){
   var paid=money(sub.price_paid||0);
   var debt=calcDebt(sub);
   var acctOpts='<option value="">— Hesab seçin —</option>';
-  if(D.accounts){for(var i=0;i<D.accounts.length;i++){var a=D.accounts[i];if(isRealPaymentAccount(a))acctOpts+='<option value="'+a.id+'">'+a.name+'</option>';}}
+  if(D.accounts){for(var i=0;i<D.accounts.length;i++){var a=D.accounts[i];if(isRealPaymentAccount(a))acctOpts+='<option value="'+a.id+'">'+escTxt(a.name)+'</option>';}}
   return'<div class="ov" onclick="S.showSubPayment=false;S.paySubId=null;render()"><div class="modal" onclick="event.stopPropagation()">'
     +'<div class="mtitle">💳 Abunə Borcu Ödənişi</div>'
     +'<div style="background:#FFF3E0;border-radius:9px;padding:12px 14px;margin-bottom:16px">'
-    +'<div style="font-weight:700;font-size:14px;margin-bottom:4px">'+(cust?cust.name:'')+'</div>'
-    +'<div style="font-size:13px;color:#555;margin-bottom:6px">'+sub.program_name+'</div>'
+    +'<div style="font-weight:700;font-size:14px;margin-bottom:4px">'+(cust?escTxt(cust.name):'')+'</div>'
+    +'<div style="font-size:13px;color:#555;margin-bottom:6px">'+escTxt(sub.program_name)+'</div>'
     +'<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;font-size:12px">'
     +'<div><div style="color:#aaa">Ödənilməli</div><div style="font-weight:700">'+due+' ₼</div></div>'
     +'<div><div style="color:#aaa">Ödənilmiş</div><div style="font-weight:700;color:#1D9E75">'+paid+' ₼</div></div>'
@@ -11939,7 +11955,7 @@ function rAuditResults(){
   if(!S.auditResults)return '';
   var res=S.auditResults;
   if(res.error){
-    return '<div class="errbox">⚠ '+res.error+'</div>';
+    return '<div class="errbox">⚠ '+escTxt(res.error)+'</div>';
   }
 
   var total=res.c1.length+res.c2.length+res.c3.length+res.c4.length+(res.c5||[]).length+(res.c6||[]).length;
@@ -11949,7 +11965,7 @@ function rAuditResults(){
   var h='<div style="margin-top:12px">';
   h+='<div style="font-size:11px;color:#aaa;margin-bottom:8px">Son yoxlama: '+res.ts+' <span style="color:#bbb;font-size:10px">(fresh DB)</span></div>';
   if(res.stale){
-    h+='<div class="al al-y" style="margin-bottom:8px;font-size:12px">⚠ <b>Köhnəlmiş nəticə</b> — '+(res.staleReason||'Məlumat dəyişdi')+'. Dəqiq nəticə üçün yenidən yoxlayın.</div>';
+    h+='<div class="al al-y" style="margin-bottom:8px;font-size:12px">⚠ <b>Köhnəlmiş nəticə</b> — '+(escTxt(res.staleReason)||'Məlumat dəyişdi')+'. Dəqiq nəticə üçün yenidən yoxlayın.</div>';
   }
 
   // Summary card
@@ -11977,7 +11993,7 @@ function rAuditResults(){
   // Check 1
   h+=rAuditCheckBlock('c1','1 — Eyni gündə dublikat davamiyyət',res.c1,function(x){
     return '<div style="background:#fff8f0;border:1px solid #ffe0b2;border-radius:8px;padding:9px 11px;margin-bottom:6px;font-size:12px">'
-      +'<b>'+x.customer_name+'</b> <span style="color:#aaa">('+x.customer_id+')</span><br>'
+      +'<b>'+escTxt(x.customer_name)+'</b> <span style="color:#aaa">('+x.customer_id+')</span><br>'
       +'Tarix: <b>'+fmt(x.class_date)+'</b> — <b>'+x.ids.length+'</b> qeyd<br>'
       +'Saatlar: '+x.times.join(', ')+'<br>'
       +'<span style="color:#aaa;font-size:11px">ID-lər: '+x.ids.join(', ')+'</span>'
@@ -11987,7 +12003,7 @@ function rAuditResults(){
   // Check 2
   h+=rAuditCheckBlock('c2','2 — Eyni slotda dublikat davamiyyət',res.c2,function(x){
     return '<div style="background:#fff0f0;border:1px solid #ffcdd2;border-radius:8px;padding:9px 11px;margin-bottom:6px;font-size:12px">'
-      +'<b>'+x.customer_name+'</b> <span style="color:#aaa">('+x.customer_id+')</span><br>'
+      +'<b>'+escTxt(x.customer_name)+'</b> <span style="color:#aaa">('+x.customer_id+')</span><br>'
       +'Tarix: <b>'+fmt(x.class_date)+'</b>, Saat: <b>'+x.class_time+'</b> — <b>'+x.ids.length+'</b> qeyd<br>'
       +'<span style="color:#aaa;font-size:11px">ID-lər: '+x.ids.join(', ')+'</span>'
       +'</div>';
@@ -11998,7 +12014,7 @@ function rAuditResults(){
     var d=x.diff;
     var dc=d>0?'#C62828':'#1D9E75';
     return '<div style="background:#fff8f0;border:1px solid #ffe0b2;border-radius:8px;padding:9px 11px;margin-bottom:6px;font-size:12px">'
-      +'<b>'+x.customer_name+'</b> — '+x.program_name+'<br>'
+      +'<b>'+escTxt(x.customer_name)+'</b> — '+escTxt(x.program_name)+'<br>'
       +'Cəmi: '+x.sessions_total+' | İstifadə: '+x.used+' | DB: '+x.db_remaining+' | Gözlənən: '+x.expected_remaining
       +' | Fərq: <b style="color:'+dc+'">'+(d>0?'+':'')+d+'</b><br>'
       +'<span style="color:#aaa;font-size:11px">Sub: '+x.subscription_id+'</span>'
@@ -12008,7 +12024,7 @@ function rAuditResults(){
   // Check 4
   h+=rAuditCheckBlock('c4','4 — Abunə tarix aralığı xarici davamiyyət',res.c4,function(x){
     return '<div style="background:#fff8e1;border:1px solid #ffe082;border-radius:8px;padding:9px 11px;margin-bottom:6px;font-size:12px">'
-      +'<b>'+x.customer_name+'</b> — '+x.program_name+'<br>'
+      +'<b>'+escTxt(x.customer_name)+'</b> — '+escTxt(x.program_name)+'<br>'
       +'Davamiyyət: <b>'+fmt(x.class_date)+'</b> '+x.class_time+'<br>'
       +'Abunə aralığı: '+fmt(x.sub_start)+' → '+fmt(x.sub_end)+'<br>'
       +'<span style="color:#aaa;font-size:11px">Att: '+x.attendance_id+' | Sub: '+x.subscription_id+'</span>'
@@ -12018,10 +12034,10 @@ function rAuditResults(){
   // Check 5
   h+=rAuditCheckBlock('c5','5 — Ödəniş uyğunsuzluğu (non-partner)',res.c5||[],function(x){
     return '<div style="background:#fce4ec;border:1px solid #f48fb1;border-radius:8px;padding:9px 11px;margin-bottom:6px;font-size:12px">'
-      +'<b>'+x.customer_name+'</b> <span style="color:#aaa">('+x.customer_id+')</span> — '+x.program_name+'<br>'
+      +'<b>'+escTxt(x.customer_name)+'</b> <span style="color:#aaa">('+x.customer_id+')</span> — '+escTxt(x.program_name)+'<br>'
       +'Borc: <b>'+x.price_due.toFixed(2)+'</b> ₼ | Ödənilən: <b>'+x.price_paid.toFixed(2)+'</b> ₼'
       +(x.linked_txn_sum!==null?' | Txn cəmi: <b>'+x.linked_txn_sum.toFixed(2)+'</b> ₼'+(x.diff!==null?' | Fərq: <b style="color:#C62828">'+x.diff.toFixed(2)+'</b> ₼':''):'')+'<br>'
-      +'<span style="color:#C62828;font-size:11px">⚠ '+x.reason+'</span><br>'
+      +'<span style="color:#C62828;font-size:11px">⚠ '+escTxt(x.reason)+'</span><br>'
       +'<span style="color:#aaa;font-size:11px">Sub: '+x.subscription_id+'</span>'
       +'</div>';
   });
@@ -12031,10 +12047,10 @@ function rAuditResults(){
   h+=rAuditCheckBlock('c6','6 — Bron riskləri',res.c6||[],function(x){
     var dayLabel=x.day_of_week?dayNames2[x.day_of_week]||('Gün '+x.day_of_week):'--';
     return '<div style="background:#ede7f6;border:1px solid #ce93d8;border-radius:8px;padding:9px 11px;margin-bottom:6px;font-size:12px">'
-      +(x.customer_name?'<b>'+x.customer_name+'</b> <span style="color:#aaa">('+x.customer_id+')</span><br>':'')
-      +'Gün: <b>'+dayLabel+'</b> | Saat: <b>'+x.time_slot+'</b> | Mənbə: '+x.source
+      +(x.customer_name?'<b>'+escTxt(x.customer_name)+'</b> <span style="color:#aaa">('+x.customer_id+')</span><br>':'')
+      +'Gün: <b>'+dayLabel+'</b> | Saat: <b>'+x.time_slot+'</b> | Mənbə: '+escTxt(x.source)
       +(x.count!==null?' | Say: <b style="color:#C62828">'+x.count+'</b>':'')+'<br>'
-      +'<span style="color:#6A1B9A;font-size:11px">⚠ '+x.reason+'</span>'
+      +'<span style="color:#6A1B9A;font-size:11px">⚠ '+escTxt(x.reason)+'</span>'
       +'</div>';
   });
 
@@ -14304,7 +14320,7 @@ function rWinbackRow(row){
     row.consent==='not_granted'?'CRM razılığı verilməyib':'CRM razılığı qeydə alınmayıb';
   const tel=digits&&!row.opt_out&&row.contact_status!=='declined'
     ?'<a class="winback-tel" href="tel:+'+digits+'">'+rawPhone+'</a>':rawPhone;
-  const detail=(label,value)=>'<span class="winback-detail">'+label+escHtml(value)+'</span>';
+  const detail=(label,value)=>'<span class="winback-detail">'+escTxt(label)+escHtml(value)+'</span>';
   const packageStatus='<b>'+escHtml(state)+'</b>'+
     (row.open_package_state?detail('Açıq paket · ',(row.open_package||'')+' · '+openState):'');
   const contact='<b>'+escHtml(WINBACK_STATUSES[row.contact_status])+'</b>'+
@@ -14332,7 +14348,7 @@ function rWinbackRow(row){
     ['Əməliyyat',actions]
   ];
   return '<tr role="row">'+cells.map(([label,value,css])=>'<td role="cell"'+(css?' class="'+css+'"':'')+
-    '><span class="winback-mobile-label" aria-hidden="true">'+label+'</span>'+value+'</td>').join('')+'</tr>';
+    '><span class="winback-mobile-label" aria-hidden="true">'+escTxt(label)+'</span>'+value+'</td>').join('')+'</tr>';
 }
 function rWinbackResults(state){
   const selected=winbackSelection(state.snapshot.rows,state.filter);
@@ -14340,14 +14356,14 @@ function rWinbackResults(state){
   state.page=Math.min(Math.max(state.page,0),lastPage);
   const start=state.page*WINBACK_PAGE_SIZE;
   let html='<div class="winback-stats">'+selected.stats.map(([label,total])=>
-    '<div class="scard"><strong>'+total+'</strong><span>'+label+'</span></div>').join('')+'</div>'+
+    '<div class="scard"><strong>'+total+'</strong><span>'+escTxt(label)+'</span></div>').join('')+'</div>'+
     '<p class="winback-caption">Göstəricilər seçilmiş axtarış, paket və əlaqə filtrləri üzrə bütün seqmentləri əhatə edir.</p>';
   if(!selected.list.length)return html+'<p class="empty">Seçilmiş filtrlərə uyğun müştəri yoxdur.</p>';
   const labels=['Müştəri','Telefon','WhatsApp','Son məşq','Fasilə','Paket sayı','Məşq sayı','Son paket',
     'Paket vəziyyəti','Əlaqə statusu','Əməliyyat'];
   html+='<div class="winback-scroll ui-table-scroll" aria-label="Müştərilərin geri qazanılması siyahısı">'+
     '<table role="table" class="winback-table"><thead role="rowgroup"><tr role="row">'+
-    labels.map(label=>'<th role="columnheader" scope="col">'+label+'</th>').join('')+
+    labels.map(label=>'<th role="columnheader" scope="col">'+escTxt(label)+'</th>').join('')+
     '</tr></thead><tbody role="rowgroup">'+selected.list.slice(start,start+WINBACK_PAGE_SIZE)
       .map(rWinbackRow).join('')+'</tbody></table></div>';
   return html+'<div class="winback-pager"><button class="btn btn-gray btn-sm" onclick="winbackPage('+(state.page-1)+
@@ -14366,7 +14382,7 @@ function rWinback(){
   const segments=Object.fromEntries([['30plus','30+ gün'],['all','Bütün seqmentlər'],
     ...WINBACK_SEGMENTS.map(([value,,label])=>[value,label])]);
   const select=(label,key,options)=>'<div class="winback-filter"><label for="winback-filter-'+key+'">'+
-    label+'</label><select id="winback-filter-'+key+'" class="fs" onchange="winbackSetFilter(\''+key+
+    escTxt(label)+'</label><select id="winback-filter-'+key+'" class="fs" onchange="winbackSetFilter(\''+key+
     '\',this.value)">'+winbackOptions(options,filter[key])+'</select></div>';
   html+='<div class="winback-filters"><label>Ad və ya telefon<input id="winback-search" class="fi" type="search" value="'+
     escHtml(filter.search)+'" oninput="searchInput(event,winbackSetSearch)" data-search-composition></label>'+
@@ -14384,10 +14400,10 @@ function rWinback(){
 function winbackSetSearch(value){winbackSetFilter('search',value);}
 function rWinbackRefreshBody(state){
   var message=state.message?'<p class="al al-g" role="status">'+escHtml(state.message)+'</p>':'';
-  if(state.loading)return message+'<p role="status">Hesabat yüklənir…</p>';
-  if(state.error)return message+'<p class="al al-r" role="alert">'+escHtml(state.error)+'</p>';
-  if(!state.snapshot)return message+'<p>Hesabatı açmaq üçün “Yenilə” düyməsini seçin.</p>';
-  return message+'<p class="winback-caption">Son yenilənmə · '+escHtml(fmtReqDate(state.snapshot.as_of))+'</p>'+
+  if(state.loading)return escTxt(message)+'<p role="status">Hesabat yüklənir…</p>';
+  if(state.error)return escTxt(message)+'<p class="al al-r" role="alert">'+escHtml(state.error)+'</p>';
+  if(!state.snapshot)return escTxt(message)+'<p>Hesabatı açmaq üçün “Yenilə” düyməsini seçin.</p>';
+  return escTxt(message)+'<p class="winback-caption">Son yenilənmə · '+escHtml(fmtReqDate(state.snapshot.as_of))+'</p>'+
     '<div id="winback-results">'+rWinbackResults(state)+'</div>';
 }
 function winbackPaintRefresh(){
@@ -14669,11 +14685,11 @@ function birthdayCustomerCard(id){
 function rBirthdayRow(row,state){
   const day=String(row.dob.d).padStart(2,'0')+'.'+String(row.dob.m).padStart(2,'0');
   const name='<button type="button" class="birthday-name" data-id="'+escHtml(row.id)+'" onclick="birthdayCustomerCard(this.dataset.id)">'+escHtml(row.name)+'</button>';
-  const cells=[['Müştəri',name+(row.days===0?'<span class="badge b-green">🎂 Bu gün</span>':'')],['Telefon',escHtml(row.phone||'—')],
+  const cells=[['Müştəri',escTxt(name)+(row.days===0?'<span class="badge b-green">🎂 Bu gün</span>':'')],['Telefon',escHtml(row.phone||'—')],
     ['Ad günü','<strong>'+day+'</strong>'+(row.leapShift?'<small class="birthday-note">Bu dəfə 28 fevralda qeyd olunur</small>':'')],
     ['Qalan gün',String(row.days)+(row.nextYear!==state.model.today.y?'<small class="birthday-note">Növbəti: '+row.nextYear+'</small>':'')],
     ['Yaş',String(row.age)],['WhatsApp',rBirthdayWhatsApp(row,state)]];
-  return '<tr role="row"'+(row.days===0?' class="birthday-today"':'')+'>'+cells.map(([label,value])=>'<td role="cell"><span class="birthday-mobile-label" aria-hidden="true">'+label+'</span>'+value+'</td>').join('')+'</tr>';
+  return '<tr role="row"'+(row.days===0?' class="birthday-today"':'')+'>'+cells.map(([label,value])=>'<td role="cell"><span class="birthday-mobile-label" aria-hidden="true">'+escTxt(label)+'</span>'+value+'</td>').join('')+'</tr>';
 }
 function rBirthdayResults(state){
   const model=birthdayGetModel(state),selected=birthdaySelection(model,state.filter,state.search);
@@ -14681,7 +14697,7 @@ function rBirthdayResults(state){
   const start=state.page*BIRTHDAY_PAGE_SIZE;
   const quality=model.quality;
   let html='<div class="birthday-stats">'+[['today','Bu gün ad günü olanlar'],['tomorrow','Sabah ad günü olanlar'],['next7','Növbəti 7 gündə'],['month','Cari ayda']].map(([key,label])=>
-    '<button type="button" class="scard" onclick="birthdaySetFilter(\''+key+'\')"><strong>'+model.stats[key]+'</strong><span>'+label+'</span></button>').join('')+'</div>';
+    '<button type="button" class="scard" onclick="birthdaySetFilter(\''+key+'\')"><strong>'+model.stats[key]+'</strong><span>'+escTxt(label)+'</span></button>').join('')+'</div>';
   html+='<p class="birthday-caption">Bakı tarixi: '+String(model.today.d).padStart(2,'0')+'.'+String(model.today.m).padStart(2,'0')+'.'+model.today.y+
     ' · Tam yüklənib: '+state.rows.length+' müştəri · Etibarlı DOB: '+model.rows.length+'.<br>Doğum tarixi boş: '+quality.missing+' · Səhv format/tarix: '+quality.invalid+' · Gələcək tarix: '+quality.future+'.</p>';
   if(state.contactError)html+='<div class="al al-y" role="status">'+escHtml(state.contactError)+' Ad günü siyahısı tamdır; WhatsApp yoxlama tamamlanana qədər bağlıdır.</div>';
@@ -14689,7 +14705,7 @@ function rBirthdayResults(state){
   html+='<p class="birthday-caption">'+selected.length+' nəticə · Qalan gün və yaş növbəti ad gününə görədir (29 fevral adi ildə 28 fevralda). “Bu həftə” B.e.–Bazar, “Bu ay” isə keçmiş ad günlərini də əhatə edir.</p>';
   if(!selected.length)return html+'<div class="empty">Seçilmiş filtr üzrə müştəri tapılmadı.</div>';
   html+='<div class="birthday-scroll ui-table-scroll" aria-label="Ad günləri siyahısı"><table role="table" class="birthday-table"><thead role="rowgroup"><tr role="row">'+
-    ['Müştəri','Telefon','Ad günü','Qalan gün','Yaş','WhatsApp'].map(label=>'<th scope="col" role="columnheader">'+label+'</th>').join('')+
+    ['Müştəri','Telefon','Ad günü','Qalan gün','Yaş','WhatsApp'].map(label=>'<th scope="col" role="columnheader">'+escTxt(label)+'</th>').join('')+
     '</tr></thead><tbody role="rowgroup">'+selected.slice(start,start+BIRTHDAY_PAGE_SIZE).map(row=>rBirthdayRow(row,state)).join('')+'</tbody></table></div>';
   return html+'<div class="birthday-pager"><button class="btn btn-gray" onclick="birthdayPage('+(state.page-1)+')"'+(state.page===0?' disabled':'')+'>← Əvvəlki</button><span>'+(start+1)+'–'+Math.min(start+BIRTHDAY_PAGE_SIZE,selected.length)+' / '+selected.length+'</span><button class="btn btn-gray" onclick="birthdayPage('+(state.page+1)+')"'+(start+BIRTHDAY_PAGE_SIZE>=selected.length?' disabled':'')+'>Növbəti →</button></div>';
 }
@@ -14731,7 +14747,7 @@ function rBirthdayBody(state){
   if(state.error)return html+'<div class="al al-y" role="alert">'+escHtml(state.error)+' Natamam nəticə göstərilmir. “Yenilə” ilə təkrar cəhd edin.</div>';
   if(!state.rows)return html+'<div class="empty">Məlumat gözlənilir…</div>';
   html+='<p class="birthday-caption">Son yenilənmə: '+escHtml(new Intl.DateTimeFormat('az-AZ',{timeZone:'Asia/Baku',dateStyle:'short',timeStyle:'short'}).format(new Date(state.asOf)))+' · WhatsApp mətni yalnız qaralama kimi açılır; göndərməyi operator seçir.</p>';
-  html+='<div class="birthday-filters" role="group" aria-label="Ad günü filtrləri">'+Object.entries(BIRTHDAY_FILTERS).map(([key,label])=>'<button class="tab '+(key===state.filter?'active':'')+'" type="button" data-birthday-filter="'+key+'" aria-pressed="'+(key===state.filter)+'" onclick="birthdaySetFilter(\''+key+'\')">'+label+'</button>').join('')+'</div>';
+  html+='<div class="birthday-filters" role="group" aria-label="Ad günü filtrləri">'+Object.entries(BIRTHDAY_FILTERS).map(([key,label])=>'<button class="tab '+(key===state.filter?'active':'')+'" type="button" data-birthday-filter="'+key+'" aria-pressed="'+(key===state.filter)+'" onclick="birthdaySetFilter(\''+key+'\')">'+escTxt(label)+'</button>').join('')+'</div>';
   return html+'<div id="birthday-results">'+rBirthdayResults(state)+'</div>';
 }
 function rBirthday(){
@@ -14803,7 +14819,7 @@ async function payFetch(path,opt){
   var text=await r.text();
   if(!r.ok){var msg=text;try{msg=JSON.parse(text).message||text;}catch(e){}throw new Error(msg);}
   payAuditNote(path,opt.method||'GET',opt.body);
-  return text?JSON.parse(text):null;
+  return text?cleanKeys(JSON.parse(text)):null;
 }
 async function payLogin(){
   var email=document.getElementById('pay-email').value.trim(),pass=document.getElementById('pay-pass').value;
@@ -15446,7 +15462,7 @@ function payLinesHtml(c){
   if(open.length)h+='<label style="display:flex;gap:8px;font-size:13px;margin-bottom:6px"><input type="checkbox" id="pay-all"'+(sel.length===open.length?' checked':'')+' onchange="payToggleAll(this.checked)"> Hamısını seç</label>';
   h+=payTable(['Sətir','Son tarix','Məbləğ'],c.lines.map(function(l){
     var k=payLineKey(l),label=escHtml(l.label);
-    if(keys.indexOf(k)>=0)label='<label style="display:flex;gap:8px"><input type="checkbox" class="pay-line" data-key="'+escHtml(k)+'"'+(PAY.skip[k]?'':' checked')+' onchange="payToggle(this.dataset.key,this.checked)"><span>'+label+'</span></label>';
+    if(keys.indexOf(k)>=0)label='<label style="display:flex;gap:8px"><input type="checkbox" class="pay-line" data-key="'+escHtml(k)+'"'+(PAY.skip[k]?'':' checked')+' onchange="payToggle(this.dataset.key,this.checked)"><span>'+escTxt(label)+'</span></label>';
     else{var done=PAY.data.obs.some(function(o){return o.month===c.month&&o.component===l.comp&&(k===l.comp||o.employee_id===l.parts[0].employee_id);});label+=' <span style="color:#888;font-size:11px">'+(done?'✔ yazılıb':'yalnız hesablama')+'</span>';}
     return[label,fmt(l.due),payM(l.amount)];
   }));
@@ -15458,7 +15474,7 @@ function payCalcHtml(c,pick){
   if(c.rows.length)h+=payTable(['İşçi','Ümumi','Hesablanan gross','Net (bank)','Qalıq','Vergi və haqlar','Cəmi xərc'],c.rows.map(function(r){
     var tax=Object.values(r.tax).reduce(function(a,b){return a+b;},0);
     var why='<details><summary style="cursor:pointer"><b>'+escHtml(r.name)+'</b></summary><div style="font-size:11px;color:#666;margin-top:4px">'
-      +PAY_KINDS[r.kind]+' · '+fmt(r.terms_from)+' tarixindən'+(r.note?' · '+escHtml(r.note):'')+(r.sched?'<br>İş günləri: '+payDaysText(r.sched):'')+(r.work?'<br>İşlənmiş iş günü: '+r.work[0]+' / '+r.work[1]+' (müqavilə gross '+payM(r.contract)+')':'')+(r.comp?'<br>'+escHtml(r.comp):'')+((r.vacation||[]).length?'<br>Məzuniyyət: '+r.vacation.map(escHtml).join('<br>'):'')+(r.unpaid?'<br>Ödənişsiz məzuniyyət: '+r.unpaid+' gün':'')+'<br>Ümumi məbləğ: '+r.source+'<br>Dərəcələr: '+fmt(c.rates_from)+'<br>'
+      +PAY_KINDS[r.kind]+' · '+fmt(r.terms_from)+' tarixindən'+(r.note?' · '+escHtml(r.note):'')+(r.sched?'<br>İş günləri: '+payDaysText(r.sched):'')+(r.work?'<br>İşlənmiş iş günü: '+r.work[0]+' / '+r.work[1]+' (müqavilə gross '+payM(r.contract)+')':'')+(r.comp?'<br>'+escHtml(r.comp):'')+((r.vacation||[]).length?'<br>Məzuniyyət: '+r.vacation.map(escHtml).join('<br>'):'')+(r.unpaid?'<br>Ödənişsiz məzuniyyət: '+r.unpaid+' gün':'')+'<br>Ümumi məbləğ: '+escTxt(r.source)+'<br>Dərəcələr: '+fmt(c.rates_from)+'<br>'
       +Object.keys(r.tax).map(function(k){return PAY_COMP[k]+': '+payM(r.tax[k]);}).join('<br>')+'</div></details>';
     var g=payM(r.gross);
     if(r.contract!==undefined&&Math.abs(r.contract-r.gross)>0.001)g+='<div style="font-size:11px;color:#888">müqavilə '+payM(r.contract)+(r.override!==null&&r.override!==undefined?' · əl ilə':(r.work?' · '+r.work[0]+'/'+r.work[1]+' gün':'')+(r.vac_pay?' + məz. '+payM(r.vac_pay):''))+'</div>';
