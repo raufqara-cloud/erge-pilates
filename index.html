@@ -474,18 +474,20 @@ const H={'apikey':KEY,'Authorization':'Bearer '+KEY,'Content-Type':'application/
 // ── XSS GUARD (xss-escape-v1) ──
 // Mətn sahələri HTML-ə yazılanda escTxt ilə təmizlənir. Boş dəyəri olduğu kimi qaytarır ki, ||'—' kimi ehtiyat mətnlər işləsin.
 function escTxt(s){return s?escHtml(String(s)):s;}
-// ID, tarix, saat, status kimi sahələrdə < > " ' ` \ & heç vaxt olmur; serverdən gələn cavabda bu simvollar silinir.
+// ID, tarix, saat, status kimi sahələrdə yalnız hərf, rəqəm və _ : . , + - / * boşluq ola bilər; başqa simvollar silinir.
 var XSS_KEY_RE=/^(id|type|status|scope|action|entity_type|date|time|time_slot|valid_from|valid_until|freeze_start|freeze_end)$|(_id|_date|_time|_at)$/;
+var XSS_BAD_CHARS=/[^\p{L}\p{N}_:.,+ \/*\-]/gu;
 function cleanKeys(v){
   if(Array.isArray(v)){for(var i=0;i<v.length;i++)cleanKeys(v[i]);}
   else if(v&&typeof v==='object'){Object.keys(v).forEach(function(k){
     var x=v[k];
-    if(typeof x==='string'){if(k!=='preferred_time'&&XSS_KEY_RE.test(k))v[k]=x.replace(/[<>"'`\\&]/g,'');}
+    if(typeof x==='string'){if(k!=='preferred_time'&&XSS_KEY_RE.test(k))v[k]=x.replace(XSS_BAD_CHARS,'');}
     else cleanKeys(x);
   });}
   return v;
 }
-(function(){var json=Response.prototype.json;Response.prototype.json=function(){return json.call(this).then(cleanKeys);};})();
+// Serverdən gələn bütün JSON cavabları buradan oxunur.
+function readJson(r){return r.json().then(cleanKeys);}
 const SNAPSHOT_PROXY_URL='https://ppdwpqiknepwcnsabhvy.supabase.co/functions/v1/snapshot-proxy';
 // ── CLIENT REQUESTS PROXY (proja-client-request-admin-inbox-v1) ──
 // Project A Edge Function proxy for Project B client_requests admin operations.
@@ -495,7 +497,7 @@ const CLIENT_REQUESTS_PROXY_URL='https://ppdwpqiknepwcnsabhvy.supabase.co/functi
 async function dbGet(t,p){
   var r=await fetch(BASE+'/'+t+(p?'?'+p:''),{headers:H,cache:'no-store'});
   if(!r.ok)throw new Error(await r.text());
-  var rows=await r.json();
+  var rows=await readJson(r);
   if(!Array.isArray(rows))throw new Error('Verilənlər bazasından gözlənilən siyahı alınmadı.');
   return rows;
 }
@@ -527,7 +529,7 @@ async function dbGetAll(t,p,chunk){
 async function dbPost(t,b){
   var r=await fetch(BASE+'/'+t,{method:'POST',headers:H,body:JSON.stringify(b)});
   if(!r.ok)throw new Error(await r.text());
-  return r.json();
+  return readJson(r);
 }
 async function dbPatch(t,f,b){
   var r=await fetch(BASE+'/'+t+'?'+f,{method:'PATCH',headers:Object.assign({},H,{'Prefer':'return=minimal'}),body:JSON.stringify(b)});
@@ -1681,7 +1683,7 @@ async function patchSubscriptionDates(sub,patch){
     method:'PATCH',headers:H,body:JSON.stringify(patch)
   });
   if(!response.ok)throw new Error(await response.text());
-  var rows=await response.json();
+  var rows=await readJson(response);
   if(!Array.isArray(rows)||rows.length!==1){
     throw new Error('Abunəlik dəyişib və ya yazılış mümkün olmadı. Məlumatları yeniləyib təkrar yoxlayın.');
   }
@@ -5198,7 +5200,7 @@ async function trialConditionalPatch(id,filter,body){
   var targetStatus=Object.prototype.hasOwnProperty.call(body,'status')?body.status:expected.slice(3);
   var r=await fetch(BASE+'/leads?id=eq.'+encodeURIComponent(id)+'&'+params.toString(),{method:'PATCH',headers:Object.assign({},H,{'Prefer':'return=representation'}),body:JSON.stringify(body)});
   if(!r.ok)throw new Error(await r.text());
-  var rows=await r.json();
+  var rows=await readJson(r);
   if(!Array.isArray(rows)||rows.length!==1||rows[0].id!==id||rows[0].status!==targetStatus||rows[0].converted_customer_id!==null)throw new Error('Lead yenilənməsi təsdiqlənmədi; məlumat başqa sessiyada dəyişmiş ola bilər. Siyahını yeniləyib yenidən yoxlayın.');
   return rows[0];
 }
@@ -8207,7 +8209,7 @@ async function runAdminList(kind){
 }
 function openListCustomer(id){S.view='cust';selCust(id);}
 function listCustomerLink(id,name){
-  return '<button class="btn btn-gray btn-sm" onclick="openListCustomer(\''+escHtml(id)+'\')">'+escHtml(name||id)+'</button> <span style="font-size:11px;color:#aaa">'+escHtml(id)+'</span>';
+  return '<button class="btn btn-gray btn-sm" onclick="openListCustomer(\''+escQ(id)+'\')">'+escHtml(name||id)+'</button> <span style="font-size:11px;color:#aaa">'+escHtml(id)+'</span>';
 }
 function rAdminList(kind){
   var st=(S.adminLists||{})[kind]||{};
@@ -8230,7 +8232,7 @@ function rAdminList(kind){
   }
   var marks=st.marks||{},done={dup_confirm:[],dup_dismiss:[]},seen={};
   function btn(key,action,label,cls){
-    return '<button class="btn '+cls+' btn-sm" onclick="markDuplicate(\''+escHtml(key)+'\',\''+action+'\')" '+(st.saving?'disabled':'')+'>'+escTxt(label)+'</button> ';
+    return '<button class="btn '+cls+' btn-sm" onclick="markDuplicate(\''+escQ(key)+'\',\''+action+'\')" '+(st.saving?'disabled':'')+'>'+escTxt(label)+'</button> ';
   }
   function card(g,foot){
     return '<div style="border:1px solid #eee;border-radius:8px;padding:8px 10px;margin-bottom:6px">'
@@ -8723,7 +8725,7 @@ async function loadKassaImportFile(){
   S.kassaImport={loading:true};render();
   try{
     var text=await f.text();
-    var data=JSON.parse(text);
+    var data=cleanKeys(JSON.parse(text));
     if(!Array.isArray(data))throw new Error('JSON array gözlənilirdi');
     if(!data.length)throw new Error('JSON boşdur');
     // Validate first row has required fields
@@ -9274,7 +9276,7 @@ async function doSnapshotRefresh(custId){
       body:JSON.stringify({customer_id:custId})
     });
     var data=null;
-    try{data=await resp.json();}catch(e){data=null;}
+    try{data=await readJson(resp);}catch(e){data=null;}
     if(resp.ok&&data&&data.ok){
       S.snapshotStatus={loading:false,ok:true,custId:custId,
         projection_generated_at:data.projection_generated_at||null,
@@ -9331,7 +9333,7 @@ async function deleteSub(subId){
         // price_paid şərti silmə anında bazada yoxlanır; gəliş və kassa bağlılığını FK qoruyur.
         var r=await fetch(BASE+'/subscriptions?id=eq.'+q+'&or=(price_paid.is.null,price_paid.lte.0)',{method:'DELETE',headers:H});
         var errText=r.ok?'':await r.text();
-        var deleted=r.ok?await r.json():[];
+        var deleted=r.ok?await readJson(r):[];
         if(!deleted.length){
           await writeSubDeleteAudit(subId,'delete_blocked','Silinmədi: '+label,{error:errText||'şərt ödənmədi'});
           throw new Error('Abunəlik silinmədi: bu arada ona ödəniş və ya gəliş bağlanıb. Səhifəni yeniləyib yoxlayın.');
@@ -10749,7 +10751,7 @@ async function audFetch(query,limit,offset,count){
   var headers=count?Object.assign({},H,{'Prefer':'count=exact'}):H;
   var r=await fetch(BASE+'/audit_logs?'+query+'&limit='+limit+'&offset='+offset,{headers:headers,cache:'no-store'});
   if(!r.ok)throw new Error(await r.text());
-  var rows=await r.json();
+  var rows=await readJson(r);
   if(!Array.isArray(rows))throw new Error('Audit qeydləri oxunmadı.');
   var range=r.headers&&r.headers.get?r.headers.get('content-range'):'';
   var total=range&&range.indexOf('/')>=0?parseInt(range.split('/')[1],10):NaN;
@@ -10808,7 +10810,7 @@ function audCustomerSuggest(value){
     for(var i=0;i<list.length&&n<8;i++){
       var c=list[i];
       if(norm(c.name).indexOf(q)<0&&(c.phone||'').indexOf(q)<0&&c.id.toLowerCase()!==q)continue;
-      h+='<button type="button" class="aud-sugg-item" onclick="audSet(\'cust\',\''+escHtml(c.id)+'\')"><b>'+escHtml(c.name)+'</b><span>'+escHtml(c.phone||c.id)+'</span></button>';
+      h+='<button type="button" class="aud-sugg-item" onclick="audSet(\'cust\',\''+escQ(c.id)+'\')"><b>'+escHtml(c.name)+'</b><span>'+escHtml(c.phone||c.id)+'</span></button>';
       n++;
     }
     if(!h)h='<div class="aud-sugg-empty">Müştəri tapılmadı</div>';
@@ -10914,7 +10916,7 @@ function audRowHtml(row){
     +'<div class="aud-head"><span class="aud-title">'+escHtml(x.section)+'</span><span class="aud-badge">'+escHtml(x.action)+'</span>'
     +(x.amount!==''?'<span class="aud-money">'+escHtml(String(x.amount))+' ₼</span>':'')+'</div>';
   if(x.customer){
-    h+=x.customerId?'<button type="button" class="aud-link" title="Bu müştərinin bütün tarixçəsi" onclick="audSet(\'cust\',\''+escHtml(x.customerId)+'\')">'+escHtml(x.customer)+'</button>'
+    h+=x.customerId?'<button type="button" class="aud-link" title="Bu müştərinin bütün tarixçəsi" onclick="audSet(\'cust\',\''+escQ(x.customerId)+'\')">'+escHtml(x.customer)+'</button>'
       :'<div class="aud-name">'+escHtml(x.customer)+'</div>';
   }
   h+='<div class="aud-summary">'+escHtml(x.summary||'—')+'</div>';
@@ -12805,13 +12807,13 @@ function rModalLeadDetail(){
   if(!isConverted){
     h+='<div style="background:#E8F5EE;border-radius:8px;padding:11px 13px;margin-bottom:14px">'
       +'<div style="font-size:12px;color:#0F6E56;margin-bottom:8px"><b>Müştəriyə çevir:</b> Müştəri kartı yaradılır və ya mövcud karta bağlanır; abunəlik və ödəniş təsdiqlənmir.</div>'
-      +'<button class="btn btn-g btn-sm" onclick="doConvertLead(\''+escHtml(lead.id||'')+'\')">🔄 Müştəriyə çevir</button>'
+      +'<button class="btn btn-g btn-sm" onclick="doConvertLead(\''+escQ(lead.id||'')+'\')">🔄 Müştəriyə çevir</button>'
       +'</div>';
   }
 
   h+='<div class="mact">'
     +'<button class="btn btn-gray" onclick="S.selLead=null;render()">Bağla</button>'
-    +(!isConverted?'<button class="btn btn-b" onclick="submitLeadDetail(\''+escHtml(lead.id||'')+'\')">Yadda saxla</button>':'')
+    +(!isConverted?'<button class="btn btn-b" onclick="submitLeadDetail(\''+escQ(lead.id||'')+'\')">Yadda saxla</button>':'')
     +'</div></div></div>';
   return h;
 }
@@ -13056,7 +13058,7 @@ async function linkLeadToCustomer(leadId,customerId){
     body:JSON.stringify({status:'converted',converted_customer_id:customerId})
   });
   if(!response.ok)throw new Error(await response.text());
-  var rows=await response.json();
+  var rows=await readJson(response);
   if(!Array.isArray(rows)||rows.length!==1||rows[0].id!==leadId||rows[0].status!=='converted'||rows[0].converted_customer_id!==customerId)throw new Error('Lead bağlantısı təsdiqlənmədi; başqa sessiyada dəyişmiş ola bilər. Siyahını yeniləyib yoxlayın.');
   logAudit('lead',leadId,'convert','Lead müştəri kartına bağlandı — '+leadId+' → '+customerId,
     {status:lead.status,converted_customer_id:null},
@@ -13491,7 +13493,7 @@ async function patchAppUserVerified(userId,body,expectedPinHash,requirePending){
     body:JSON.stringify(body)
   });
   if(!resp.ok)throw new Error('app_users yenilənməsi qəbul edilmədi (HTTP '+resp.status+').');
-  var changed=await resp.json();
+  var changed=await readJson(resp);
   if(!Array.isArray(changed)||changed.length!==1){
     throw new Error('İstifadəçi yenilənmədi (0 sətir). ID, aktivlik və app_users RLS/UPDATE icazələrini yoxlayın.');
   }
@@ -13840,7 +13842,7 @@ async function fetchClientRequests(){
       body:JSON.stringify({action:'list',status:status,limit:50})
     });
     var data=null;
-    try{data=await resp.json();}catch(e){data=null;}
+    try{data=await readJson(resp);}catch(e){data=null;}
     if(resp.ok&&data&&data.rows){
       S.clientReqData=data.rows;
     }else{
@@ -13866,7 +13868,7 @@ async function updateClientRequest(id,status,adminNote){
       body:JSON.stringify({action:'update',id:id,status:status,admin_note:adminNote||null,actor:actor})
     });
     var data=null;
-    try{data=await resp.json();}catch(e){data=null;}
+    try{data=await readJson(resp);}catch(e){data=null;}
     if(!resp.ok){
       var em=(data&&data.error)?data.error:('HTTP '+resp.status);
       alert('Xəta: '+em);
@@ -14157,7 +14159,7 @@ async function winbackRpc(name,body){
     error.status=response.status;
     throw error;
   }
-  return response.json();
+  return readJson(response);
 }
 function openWinback(){
   if(!canUseWinback())return;
@@ -14605,7 +14607,7 @@ async function birthdayFetchCustomers(){
       {headers:{...H,Prefer:'count=exact'},cache:'no-store'});
     if(!response.ok)throw new Error('Müştəri siyahısı oxunmadı.');
     const range=response.headers.get('Content-Range')||'',match=range.match(/^(?:(\d+)-(\d+)|\*)\/(\d+)$/);
-    const rows=await response.json();
+    const rows=await readJson(response);
     if(!match||!Array.isArray(rows))throw new Error('Məlumatın tamlığı təsdiqlənmədi.');
     const count=Number(match[3]);
     if(count>100000||(total!==null&&total!==count))throw new Error('Siyahı dəyişib və ya ölçü həddi aşılıb. Yeniləyin.');
@@ -14827,7 +14829,7 @@ async function payLogin(){
   PAY.err='';
   try{
     var r=await fetch(BASE.replace('/rest/v1','/auth/v1/token')+'?grant_type=password',{method:'POST',headers:{'apikey':H.apikey,'Content-Type':'application/json'},body:JSON.stringify({email:email,password:pass})});
-    var j=await r.json();
+    var j=await readJson(r);
     if(!r.ok||!j.access_token)throw new Error('Email və ya parol yanlışdır');
     PAY.token=j.access_token;PAY.owner=S.currentUser&&S.currentUser.id;
     if(!await payFetch('rpc/is_payroll_admin',{method:'POST',body:{}})){PAY.token=null;throw new Error('Bu hesabın ödəniş moduluna icazəsi yoxdur');}
