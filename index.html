@@ -1829,7 +1829,7 @@ function render(){
     +'</div>';
   var _viewLabels={home:'Əsas səhifə',att:'Davamiyyət',cust:'Müştərilər',admin:'Admin',report:'Hesabat',kassa:'Kassa',leads:'CRM / Lead',bron:'Qrup Yerləri',clientRequests:'Müraciətlər',payroll:'Ödənişlər'};
   var h='<a class="skip-link" href="#main-content">Əsas məzmuna keç</a><header class="topbar">'
-    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">excel-import-off-v1</small></div>'
+    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">display-fix-v1</small></div>'
     +'<button id="app-menu-toggle" class="menu-toggle" aria-controls="app-nav" aria-expanded="'+!!S.uiNavOpen+'" onclick="uiToggleMenu()">'
     +'<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>'
     +'<span class="menu-view-label">'+escHtml(_viewLabels[S.view]||'Menyu')+'</span><span class="menu-caption">Menyu</span></button>'
@@ -14172,10 +14172,10 @@ function rWinback(){
 function winbackSetSearch(value){winbackSetFilter('search',value);}
 function rWinbackRefreshBody(state){
   var message=state.message?'<p class="al al-g" role="status">'+escHtml(state.message)+'</p>':'';
-  if(state.loading)return escTxt(message)+'<p role="status">Hesabat yüklənir…</p>';
-  if(state.error)return escTxt(message)+'<p class="al al-r" role="alert">'+escHtml(state.error)+'</p>';
-  if(!state.snapshot)return escTxt(message)+'<p>Hesabatı açmaq üçün “Yenilə” düyməsini seçin.</p>';
-  return escTxt(message)+'<p class="winback-caption">Son yenilənmə · '+escHtml(fmtReqDate(state.snapshot.as_of))+'</p>'+
+  if(state.loading)return message+'<p role="status">Hesabat yüklənir…</p>';
+  if(state.error)return message+'<p class="al al-r" role="alert">'+escHtml(state.error)+'</p>';
+  if(!state.snapshot)return message+'<p>Hesabatı açmaq üçün “Yenilə” düyməsini seçin.</p>';
+  return message+'<p class="winback-caption">Son yenilənmə · '+escHtml(fmtReqDate(state.snapshot.as_of))+'</p>'+
     '<div id="winback-results">'+rWinbackResults(state)+'</div>';
 }
 function winbackPaintRefresh(){
@@ -14457,7 +14457,7 @@ function birthdayCustomerCard(id){
 function rBirthdayRow(row,state){
   const day=String(row.dob.d).padStart(2,'0')+'.'+String(row.dob.m).padStart(2,'0');
   const name='<button type="button" class="birthday-name" data-id="'+escHtml(row.id)+'" onclick="birthdayCustomerCard(this.dataset.id)">'+escHtml(row.name)+'</button>';
-  const cells=[['Müştəri',escTxt(name)+(row.days===0?'<span class="badge b-green">🎂 Bu gün</span>':'')],['Telefon',escHtml(row.phone||'—')],
+  const cells=[['Müştəri',name+(row.days===0?'<span class="badge b-green">🎂 Bu gün</span>':'')],['Telefon',escHtml(row.phone||'—')],
     ['Ad günü','<strong>'+day+'</strong>'+(row.leapShift?'<small class="birthday-note">Bu dəfə 28 fevralda qeyd olunur</small>':'')],
     ['Qalan gün',String(row.days)+(row.nextYear!==state.model.today.y?'<small class="birthday-note">Növbəti: '+row.nextYear+'</small>':'')],
     ['Yaş',String(row.age)],['WhatsApp',rBirthdayWhatsApp(row,state)]];
@@ -15234,7 +15234,7 @@ function payLinesHtml(c){
   if(open.length)h+='<label style="display:flex;gap:8px;font-size:13px;margin-bottom:6px"><input type="checkbox" id="pay-all"'+(sel.length===open.length?' checked':'')+' onchange="payToggleAll(this.checked)"> Hamısını seç</label>';
   h+=payTable(['Sətir','Son tarix','Məbləğ'],c.lines.map(function(l){
     var k=payLineKey(l),label=escHtml(l.label);
-    if(keys.indexOf(k)>=0)label='<label style="display:flex;gap:8px"><input type="checkbox" class="pay-line" data-key="'+escHtml(k)+'"'+(PAY.skip[k]?'':' checked')+' onchange="payToggle(this.dataset.key,this.checked)"><span>'+escTxt(label)+'</span></label>';
+    if(keys.indexOf(k)>=0)label='<label style="display:flex;gap:8px"><input type="checkbox" class="pay-line" data-key="'+escHtml(k)+'"'+(PAY.skip[k]?'':' checked')+' onchange="payToggle(this.dataset.key,this.checked)"><span>'+label+'</span></label>';
     else{var done=PAY.data.obs.some(function(o){return o.month===c.month&&o.component===l.comp&&(k===l.comp||o.employee_id===l.parts[0].employee_id);});label+=' <span style="color:#888;font-size:11px">'+(done?'✔ yazılıb':'yalnız hesablama')+'</span>';}
     return[label,fmt(l.due),payM(l.amount)];
   }));
