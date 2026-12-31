@@ -7357,6 +7357,12 @@ function rTrialFeeAdmin(){
   }
   return h+'</div>';
 }
+// Gəlir qəpiklə; komissiya bazası fərqlidirsə altında göstərilir.
+function salaryRevCell(gross,base){
+  var h=(gross||0).toFixed(2)+' ₼';
+  if(Math.abs((base||0)-(gross||0))>=0.005)h+='<div style="font-size:10px;font-weight:400;color:#999">baza '+(base||0).toFixed(2)+'</div>';
+  return h;
+}
 async function saveTrialFeeVersion(){
   if(!canSeeSalaryReport()||S.trialFeeSaving)return;
   var raw=S.trialFeeDraftAmount,date=S.trialFeeDraftDate,amount=Number(raw);
@@ -7382,6 +7388,33 @@ function salaryPackagePrice(sub){
   if(atSale>0)return atSale;
   var terms=getProgramTermsAtSync(sub.program_id,sub.start_date||td())||getProgramById(sub.program_id);
   return terms?money(terms.list_price):0;
+}
+
+// Qazanılmış gəlir bazası (revenue-v1): abunənin real satış qiyməti. Komissiyaya təsir etmir.
+// Qiymət datası etibarlı deyilsə null qaytarır: gəlirə daxil edilmir, hesabatda göstərilir.
+function salaryMoneyOrNull(v){
+  if(v===null||v===undefined||v==='')return null;
+  var n=Number(v);
+  return Number.isFinite(n)&&n>=0?money(n):NaN;
+}
+function salaryRevenuePrice(sub){
+  var list=salaryMoneyOrNull(sub.list_price_at_sale),disc=salaryMoneyOrNull(sub.discount_amount),due=salaryMoneyOrNull(sub.price_due);
+  if(Number.isNaN(list)||Number.isNaN(disc)||Number.isNaN(due))return null;
+  var same=function(a,b){return Math.round(a*100)===Math.round(b*100);};
+  if(list>0){
+    if((disc||0)>list)return null;
+    var net=money(list-(disc||0));
+    return due===null||same(due,net)?net:null;
+  }
+  // Satış günü siyahı qiyməti saxlanmayıb: yalnız başlama tarixində qüvvədə olan tarixi proqram versiyası qəbul edilir
+  // (cari proqram qiymətinə keçid yoxdur). Versiya yoxdursa gəlir naməlum sayılır.
+  var version=sub.start_date?getProgramVersionAtSync(sub.program_id,sub.start_date):null;
+  var price=version?salaryMoneyOrNull(version.list_price):null;
+  if(price===null||Number.isNaN(price))return null;
+  if((disc||0)>price)return null;
+  var expected=money(price-(disc||0));
+  if(due===null)return expected;
+  return same(due,expected)?due:null;
 }
 
 async function fetchReport(month){
@@ -7419,7 +7452,7 @@ async function fetchReport(month){
     // Fetch in batches of 100
     for(var b=0;b<subIds.length;b+=100){
       var batch=subIds.slice(b,b+100);
-      var subs=await dbGet('subscriptions','id=in.('+batch.join(',')+')'+'&select=id,price_paid,sessions_total,program_id,list_price_at_sale,start_date');
+      var subs=await dbGet('subscriptions','id=in.('+batch.join(',')+')'+'&select=id,price_paid,price_due,discount_amount,sessions_total,program_id,list_price_at_sale,start_date');
       for(var i=0;i<subs.length;i++){subMap[subs[i].id]=subs[i];}
     }
 
@@ -7443,19 +7476,22 @@ async function fetchReport(month){
       instData[allInst[i].id]={
         name:allInst[i].full_name,
         pct:allInst[i].commission_pct||30,
-        sessions:0,gross:0,commission:0,days:{},
+        sessions:0,gross:0,base:0,commission:0,days:{},
         commSources:[]
       };
     }
 
     var cutoff='2026-01-01';
     var singleProgs=['ROF','RPS','RPP','ROTG','ROTI'];
+    var revIssues={};
 
     for(var i=0;i<atts.length;i++){
       var a=atts[i];
       if(!a.instructor_id||!instData[a.instructor_id])continue;
       var prog=getProgramTermsAtSync(a.program_id,a.class_date)||progMap[a.program_id];
       var perSession=0;
+      var revSession=null; // null: gəlir komissiya bazası ilə eynidir
+      var revBad=null;
 
       if(singleProgs.indexOf(a.program_id)>=0){
         perSession=prog?prog.list_price||0:0;
@@ -7466,6 +7502,9 @@ async function fetchReport(month){
           perSession=(sub.price_paid||0)/subSessions;
         } else {
           perSession=salaryPackagePrice(sub)/subSessions;
+          var sold=salaryRevenuePrice(sub);
+          if(sold===null){revSession=0;revBad=sub.id;}
+          else revSession=sold/subSessions;
         }
       } else {
         if(a.class_date<cutoff){
@@ -7493,13 +7532,17 @@ async function fetchReport(month){
         }
       }
 
+      if(revSession===null)revSession=perSession;
+      if(revBad)revIssues[revBad]=(revIssues[revBad]||0)+1;
       inst.sessions+=1;
-      inst.gross+=perSession;
+      inst.gross+=revSession;
+      inst.base+=perSession;
       inst.commission+=perSession*(appliedPct/100);
       var dk=a.class_date;
-      if(!inst.days[dk])inst.days[dk]={sessions:0,gross:0,commission:0,pcts:[],sources:[]};
+      if(!inst.days[dk])inst.days[dk]={sessions:0,gross:0,base:0,commission:0,pcts:[],sources:[]};
       inst.days[dk].sessions+=1;
-      inst.days[dk].gross+=perSession;
+      inst.days[dk].gross+=revSession;
+      inst.days[dk].base+=perSession;
       inst.days[dk].commission+=perSession*(appliedPct/100);
       if(inst.days[dk].pcts.indexOf(appliedPct)<0)inst.days[dk].pcts.push(appliedPct);
       if(inst.days[dk].sources.indexOf(commSource)<0)inst.days[dk].sources.push(commSource);
@@ -7508,7 +7551,7 @@ async function fetchReport(month){
 
     var trialSummary=addTrialSalary(instData,trialSources[0],trialSources[1],month);
     if(revision!==(S.trialSalaryRevision||0))throw new Error('Sınaq məlumatları dəyişdi. Hesabla düyməsini yenidən basın.');
-    if(S.currentUser===operator&&S.reportRequest===request&&S.reportMonth===month)S.reportData={month:month,instData:instData,totalAtts:atts.length,totalTrials:trialSummary.count,trialCents:trialSummary.cents};
+    if(S.currentUser===operator&&S.reportRequest===request&&S.reportMonth===month)S.reportData={month:month,instData:instData,totalAtts:atts.length,totalTrials:trialSummary.count,trialCents:trialSummary.cents,revIssues:revIssues};
   }catch(e){
     if(S.currentUser===operator&&S.reportRequest===request&&S.reportMonth===month)S.reportError='Hesabat hesablanmadı: '+e.message;
   }finally{
@@ -8065,14 +8108,18 @@ function rReport(){
   
   var totalComm=instList.reduce(function(s,x){return s+trainerSalaryTotal(x);},0);
   var totalGross=instList.reduce(function(s,x){return s+x.gross;},0);
+  var totalBase=instList.reduce(function(s,x){return s+(x.base||0);},0);
   
   // Summary
   h+='<div class="sgrid" style="grid-template-columns:repeat(3,1fr)">'
     +'<div class="scard"><div class="snum">'+d.totalAtts+'</div><div class="slbl">Ümumi iştirak</div></div>'
-    +'<div class="scard"><div class="snum">'+Math.round(totalGross)+' ₼</div><div class="slbl">Ümumi gəlir (dərslər üzrə)</div></div>'
+    +'<div class="scard"><div class="snum">'+salaryRevCell(totalGross,totalBase)+'</div><div class="slbl">Ümumi gəlir (dərslər üzrə)</div></div>'
     +'<div class="scard"><div class="snum">'+totalComm.toFixed(2)+' ₼</div><div class="slbl">Ümumi trener haqqı</div></div>'
     +'</div>';
   
+  if(d.month>='2026-01')h+='<div style="font-size:11px;color:#888;margin:0 0 6px">Gəlir endirimdən sonrakı satış qiymətindən, trener haqqı endirimsiz paket qiymətindən (komissiya bazası) hesablanır. Baza gəlirdən fərqlənəndə altında yazılır.</div>';
+  var bad=Object.keys(d.revIssues||{});
+  if(bad.length)h+='<div class="errbox">Gəlir natamamdır: '+bad.length+' abunənin qiymət datası uyğun deyil, onların '+bad.reduce(function(n,k){return n+d.revIssues[k];},0)+' dərsi gəlirə daxil edilməyib (trener haqqına daxildir). Abunə ID: '+escHtml(bad.join(', '))+'</div>';
   h+='<div class="al al-g">Sınaq məşqləri (RTEST): '+(d.totalTrials||0)+' · Maaşa əlavə: '+((d.trialCents||0)/100).toFixed(2)+' ₼. Faktiki ödəniş Kassa-da ayrıca aparılır.</div>';
   if(!instList.length){
     h+='<div class="empty">Bu ay üçün məlumat yoxdur</div>';
@@ -8082,8 +8129,8 @@ function rReport(){
   // Per instructor table
   h+='<div class="slabel">TRENER ÜZRƏ DETALLAR</div>';
   h+='<div style="background:#fff;border:1px solid #eaeaea;border-radius:12px;overflow:hidden">';
-  h+='<div style="display:grid;grid-template-columns:1fr 60px 100px 60px 110px;padding:10px 14px;background:#f8faf8;font-size:11px;font-weight:600;color:#888;letter-spacing:.4px">'
-    +'<div>TRENER</div><div style="text-align:right">DƏRS</div><div style="text-align:right">ÜMUMI MƏBLƏĞ</div><div style="text-align:right">FAİZ</div><div style="text-align:right">HAQQQ</div>'
+  h+='<div style="display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,.7fr) minmax(0,1.4fr) minmax(0,1fr) minmax(0,1.3fr);padding:10px 14px;background:#f8faf8;font-size:11px;font-weight:600;color:#888;letter-spacing:.4px">'
+    +'<div>TRENER</div><div style="text-align:right">DƏRS</div><div style="text-align:right">GƏLİR</div><div style="text-align:right">FAİZ</div><div style="text-align:right">HAQQ</div>'
     +'</div>';
   
   for(var i=0;i<instList.length;i++){
@@ -8093,10 +8140,10 @@ function rReport(){
     var isSelected=S.selReportInst===instId;
     var mixedComm=ins.commSources&&ins.commSources.indexOf('prog')>=0;
     var faizCell=ins.sessions===0?'Sabit':mixedComm?'<span class="badge b-purple" style="font-size:10px;padding:2px 6px">Qarışıq</span>':ins.pct+'%';
-    h+='<div style="display:grid;grid-template-columns:1fr 60px 100px 60px 110px;padding:11px 14px;background:'+(isSelected?'#E8F5EE':bg)+';border-top:1px solid #f0f0f0;font-size:13px;align-items:center;cursor:pointer" onclick="S.selReportInst='+(isSelected?'null':'\''+instId+'\'')+';render()">'
+    h+='<div style="display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,.7fr) minmax(0,1.4fr) minmax(0,1fr) minmax(0,1.3fr);padding:11px 14px;background:'+(isSelected?'#E8F5EE':bg)+';border-top:1px solid #f0f0f0;font-size:13px;align-items:center;cursor:pointer" onclick="S.selReportInst='+(isSelected?'null':'\''+instId+'\'')+';render()">'
       +'<div style="font-weight:500">'+escHtml(ins.name)+' <span style="font-size:11px;color:#1D9E75">'+(isSelected?'▲ bağla':'▼ detallar')+'</span></div>'
       +'<div style="text-align:right;color:#666">'+ins.sessions+'</div>'
-      +'<div style="text-align:right;color:#666">'+Math.round(ins.gross)+' ₼</div>'
+      +'<div style="text-align:right;color:#666">'+salaryRevCell(ins.gross,ins.base)+'</div>'
       +'<div style="text-align:right;color:#666">'+faizCell+'</div>'
       +'<div style="text-align:right;font-weight:600;color:#0F6E56">'+trainerSalaryTotal(ins).toFixed(2)+' ₼</div>'
       +'</div>';
@@ -8105,8 +8152,8 @@ function rReport(){
     if(isSelected&&ins.days){
       var days=Object.keys(ins.days).sort();
       h+='<div style="background:#f0faf5;border-top:1px solid #c8e6c9;padding:8px 14px">'
-        +'<div style="display:grid;grid-template-columns:110px 50px 90px 100px 100px;font-size:11px;font-weight:600;color:#888;padding:4px 0;border-bottom:1px solid #ddd;margin-bottom:4px">'
-        +'<div>TARİX</div><div style="text-align:right">MƏŞQ</div><div style="text-align:right">MƏBLƏĞ</div><div style="text-align:right">FAİZ</div><div style="text-align:right">HAQQQ</div></div>';
+        +'<div style="display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,.7fr) minmax(0,1.2fr) minmax(0,.9fr) minmax(0,1.1fr);font-size:11px;font-weight:600;color:#888;padding:4px 0;border-bottom:1px solid #ddd;margin-bottom:4px">'
+        +'<div>TARİX</div><div style="text-align:right">MƏŞQ</div><div style="text-align:right">GƏLİR</div><div style="text-align:right">FAİZ</div><div style="text-align:right">HAQQ</div></div>';
       for(var j=0;j<days.length;j++){
         var day=days[j];
         var dd=ins.days[day];
@@ -8120,10 +8167,10 @@ function rReport(){
           var srcBadge=src==='prog'?' <span class="badge b-blue" style="font-size:9px;padding:1px 5px">P</span>':(src==='default'?' <span class="badge b-gray" style="font-size:9px;padding:1px 5px">D</span>':'');
           dayPctTxt=dd.pcts[0]+'%'+srcBadge;
         }
-        h+='<div style="display:grid;grid-template-columns:110px 50px 90px 100px 100px;font-size:12px;padding:5px 0;border-bottom:1px solid #e8f5e9;align-items:center">'
+        h+='<div style="display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,.7fr) minmax(0,1.2fr) minmax(0,.9fr) minmax(0,1.1fr);font-size:12px;padding:5px 0;border-bottom:1px solid #e8f5e9;align-items:center">'
           +'<div style="color:#444">'+dp[2]+'.'+dp[1]+'.'+dp[0]+'</div>'
           +'<div style="text-align:right;color:#666">'+dd.sessions+'</div>'
-          +'<div style="text-align:right;color:#666">'+Math.round(dd.gross)+' ₼</div>'
+          +'<div style="text-align:right;color:#666">'+salaryRevCell(dd.gross,dd.base)+'</div>'
           +'<div style="text-align:right;color:#555">'+dayPctTxt+'</div>'
           +'<div style="text-align:right;font-weight:600;color:#0F6E56">'+Math.round(dd.commission*100)/100+' ₼</div>'
           +'</div>';
@@ -8133,10 +8180,10 @@ function rReport(){
   }
   
   // Total row
-  h+='<div style="display:grid;grid-template-columns:1fr 60px 100px 60px 110px;padding:11px 14px;background:#E8F5EE;border-top:2px solid #b2dfc8;font-size:13px;font-weight:700">'
+  h+='<div style="display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,.7fr) minmax(0,1.4fr) minmax(0,1fr) minmax(0,1.3fr);padding:11px 14px;background:#E8F5EE;border-top:2px solid #b2dfc8;font-size:13px;font-weight:700">'
     +'<div>CƏMİ</div>'
     +'<div style="text-align:right">'+instList.reduce(function(s,x){return s+x.sessions;},0)+'</div>'
-    +'<div style="text-align:right">'+Math.round(totalGross)+' ₼</div>'
+    +'<div style="text-align:right">'+salaryRevCell(totalGross,totalBase)+'</div>'
     +'<div></div>'
     +'<div style="text-align:right;color:#0F6E56">'+totalComm.toFixed(2)+' ₼</div>'
     +'</div>';
