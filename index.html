@@ -1929,7 +1929,7 @@ function render(){
     +'</div>';
   var _viewLabels={home:'Əsas səhifə',att:'Davamiyyət',cust:'Müştərilər',admin:'Admin',report:'Hesabat',kassa:'Kassa',leads:'CRM / Lead',bron:'Qrup Yerləri',clientRequests:'Müraciətlər',payroll:'Ödənişlər'};
   var h='<a class="skip-link" href="#main-content">Əsas məzmuna keç</a><header class="topbar">'
-    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">staff-auth-v1</small></div>'
+    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">booking-capacity-guard-v1</small></div>'
     +'<button id="app-menu-toggle" class="menu-toggle" aria-controls="app-nav" aria-expanded="'+!!S.uiNavOpen+'" onclick="uiToggleMenu()">'
     +'<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>'
     +'<span class="menu-view-label">'+escHtml(_viewLabels[S.view]||'Menyu')+'</span><span class="menu-caption">Menyu</span></button>'
@@ -3052,7 +3052,7 @@ function getSlotExceptions(day, time, dateStr){
   for(var i=0;i<S.bronExceptions.length;i++){
     var ex=S.bronExceptions[i];
     if(ex.exception_date!==dateStr)continue;
-    if(ex.type==='absent'&&bids.indexOf(ex.booking_id)>=0)absents.push(ex);
+    if(ex.type==='absent'&&bids.indexOf(ex.booking_id)>=0&&!absents.some(function(a){return a.booking_id===ex.booking_id;}))absents.push(ex);
     if(ex.type==='temp_add'&&ex.day_of_week===day&&ex.time_slot===time)temps.push(ex);
     if(ex.type==='trial_add'&&ex.day_of_week===day&&ex.time_slot===time)trials.push(ex);
   }
@@ -3303,6 +3303,11 @@ async function submitEditBronEx(){
   }
 
   var _ebOldDate=ex.exception_date;var _ebOldTime=ex.time_slot;var _ebOldDow=ex.day_of_week;
+  if(date!==_ebOldDate||time!==_ebOldTime||day!==_ebOldDow){
+    if(isoDow(date)!==day)return alert('Seçilən gün tarixə uyğun deyil.');
+    var _ebCap=await checkBookingSlotCapacity(day,time,date,ex.id);
+    if(!_ebCap.ok)return alert(_ebCap.msg);
+  }
   S.saving=true;render();
   try{
     await dbPatch('booking_exceptions','id=eq.'+ex.id,{exception_date:date,time_slot:time,day_of_week:day});
@@ -3540,6 +3545,8 @@ async function cancelAbsent(exId){
         }
       }
     }
+    var _caCap=await checkAbsentCancelCapacity(exId);
+    if(!_caCap.ok){S.saving=false;render();return alert(_caCap.msg);}
     var r=await apiFetch(BASE+'/booking_exceptions?id=eq.'+exId,{method:'DELETE',headers:Object.assign({},H,{'Prefer':'return=minimal'})});
     if(!r.ok)throw new Error(await r.text());
     logAudit('booking',exId,'delete',
@@ -3552,6 +3559,9 @@ async function cancelAbsent(exId){
   }catch(e){alert('Xeta: '+e.message);}
   S.saving=false;render();
 }
+
+// booking-capacity-guard-v1: canlı yoxlama gedərkən ikinci klik ikinci yazı yaratmasın.
+function singleFlight(fn){var busy=false;return async function(){if(busy)return;busy=true;try{return await fn.apply(this,arguments);}finally{busy=false;}};}
 
 async function deleteException(exId){
   if(!confirm('Silinsin?'))return;
@@ -5462,6 +5472,8 @@ async function submitTempAdd(){
       return alert('Bu müştərinin bu həftə üçün slot limiti dolub: '+_dbWeekTotal+'/'+_maxW+' (canlı yoxlama). Yeni müvəqqəti bron üçün əvvəlcə mövcüd bronu silin/deaktiv edin və ya həmin tarix üçün \'Gəlməyəcək\' qeyd edin.');
     }
   }catch(e){}
+  var _taCap=await checkBookingSlotCapacity(slot.dow,slot.time,slot.date);
+  if(!_taCap.ok)return alert(_taCap.msg);
   S.saving=true;S.showTempAdd=false;render();
   try{
     var eid='EX'+Date.now();
@@ -5546,42 +5558,80 @@ function rModalNewSabitBron(){
 // ── BOOKING SLOT CAPACITY GUARD (slot-waitlist-conversion-ux-v1-hotfix2) ──
 // Checks booking occupancy, not attendance rows. This matches getSlotCount():
 // permanent bookings - absents + temp_add + trial_add. Fail-closed on live DB error.
-async function checkBookingSlotCapacity(dow,time,dateStr){
+// booking-capacity-guard-v1: qərar yalnız canlı bazadan verilir; oxu alınmasa yazı bloklanır.
+function bakuToday(){return new Date(Date.now()+4*3600000).toISOString().slice(0,10);}
+function isoDow(d){var n=new Date(d+'T00:00:00Z').getUTCDay();return n===0?7:n;}
+function firstClassDate(from,dow){var x=new Date(from+'T00:00:00Z');x.setUTCDate(x.getUTCDate()+((dow-isoDow(from)+7)%7));return x.toISOString().slice(0,10);}
+function bronCovers(b,d){return !(b.valid_from&&d<b.valid_from)&&!(b.valid_until&&d>b.valid_until);}
+var CAPACITY_READ_FAILED='Slot tutumu canlı yoxlaması tamamlanmadı. İnternet/DB bağlantısını yoxlayıb yenidən cəhd edin.';
+async function readSlotBrons(dow,time){
+  return dbGetAll('bookings','day_of_week=eq.'+dow+'&time_slot=eq.'+encodeURIComponent(time)+'&is_active=eq.true&select=id,valid_from,valid_until&order=id',1000);
+}
+// Bir tarixdə doluluq: sabit - absent (hər bron bir dəfə) + temp + trial.
+function slotDayCount(brons,absents,extras,d,skipExId){
+  var on={},n=0;
+  brons.forEach(function(b){if(bronCovers(b,d)){on[b.id]=true;n++;}});
+  absents.forEach(function(e){if(e.id!==skipExId&&e.exception_date===d&&on[e.booking_id]){delete on[e.booking_id];n--;}});
+  extras.forEach(function(e){if(e.id!==skipExId&&e.exception_date===d)n++;});
+  return n;
+}
+async function checkBookingSlotCapacity(dow,time,dateStr,skipExId){
   if(!dow||!time||!dateStr)return{ok:false,msg:'Slot tutumu yoxlaması üçün gün, saat və tarix natamamdır.'};
+  if(dateStr<bakuToday())return{ok:true};  // keçmiş tarix: baza ilə eyni siyasət, tutum yalnız bu gün və gələcək üçün
   try{
-    if(S.bronData&&S.bronExceptions){
-      var localCnt=getSlotCount(dow,time,dateStr);
-      if(localCnt>=MAX_PER_SLOT)return{ok:false,msg:'Bu slot tam doludur ('+localCnt+'/'+MAX_PER_SLOT+').'};
-    }
-  }catch(e){}
-  try{
-    var encTime=encodeURIComponent(time);
-    var dbBrons=await dbGet('bookings','day_of_week=eq.'+dow+'&time_slot=eq.'+encTime+'&type=eq.permanent&is_active=eq.true&select=id,valid_from,valid_until,is_active&limit=50');
-    var activeIds=[];
-    if(dbBrons){
-      for(var i=0;i<dbBrons.length;i++){
-        var b=dbBrons[i];
-        if(b.is_active===false)continue;
-        if(b.valid_from&&dateStr<b.valid_from)continue;
-        if(b.valid_until&&dateStr>b.valid_until)continue;
-        activeIds.push(b.id);
-      }
-    }
-    var cnt=activeIds.length;
-    var idMap={};
-    for(var ai=0;ai<activeIds.length;ai++)idMap[activeIds[ai]]=true;
-    var exs=await dbGet('booking_exceptions','exception_date=eq.'+dateStr+'&select=id,type,booking_id,day_of_week,time_slot&limit=200');
-    if(exs){
-      for(var xi=0;xi<exs.length;xi++){
-        var ex=exs[xi];
-        if(ex.type==='absent'&&ex.booking_id&&idMap[ex.booking_id])cnt--;
-        else if((ex.type==='temp_add'||ex.type==='trial_add')&&ex.day_of_week===dow&&ex.time_slot===time)cnt++;
-      }
-    }
-    if(cnt>=MAX_PER_SLOT)return{ok:false,msg:'Bu slot tam doludur ('+cnt+'/'+MAX_PER_SLOT+').'};
+    var brons=await readSlotBrons(dow,time);
+    var exs=await dbGetAll('booking_exceptions','exception_date=eq.'+dateStr+'&select=id,type,booking_id,day_of_week,time_slot,exception_date&order=id',1000);
+    var cnt=slotDayCount(brons,
+      exs.filter(function(e){return e.type==='absent';}),
+      exs.filter(function(e){return (e.type==='temp_add'||e.type==='trial_add')&&e.day_of_week===dow&&e.time_slot===time;}),
+      dateStr,skipExId);
+    if(cnt>=MAX_PER_SLOT)return{ok:false,msg:'Bu slot tam doludur ('+cnt+'/'+MAX_PER_SLOT+'): '+fmt(dateStr)+' '+time+'.'};
     return{ok:true,count:cnt};
   }catch(e){
-    return{ok:false,msg:'Slot tutumu canlı yoxlaması tamamlanmadı. İnternet/DB bağlantısını yoxlayıb yenidən cəhd edin.'};
+    return{ok:false,msg:CAPACITY_READ_FAILED};
+  }
+}
+// Yeni sabit bron: absent yer açmır; bronun qüvvədə olduğu hər dərs tarixi yoxlanır.
+async function checkPermanentSlotCapacity(dow,time,fromDate){
+  if(!dow||!time)return{ok:false,msg:'Gün və saat seçin.'};
+  try{
+    var today=bakuToday(),lo=fromDate&&fromDate>today?fromDate:today;
+    var brons=await readSlotBrons(dow,time);
+    // Sabit bronların sayı yalnız valid_from tarixlərində artır, ona görə həmin nöqtələr kifayətdir.
+    var points=[lo].concat(brons.filter(function(b){return b.valid_from&&b.valid_from>lo;}).map(function(b){return b.valid_from;})).sort();
+    for(var i=0;i<points.length;i++){
+      var d=firstClassDate(points[i],dow);
+      var p=brons.filter(function(b){return bronCovers(b,d);}).length;
+      if(p>=MAX_PER_SLOT)return{ok:false,msg:'Bu slotda artıq '+p+' sabit bron var (limit '+MAX_PER_SLOT+', '+fmt(d)+' tarixindən). "Gəlməyəcək" qeydi sabit bron üçün yer açmır; yalnız həmin tarixə müvəqqəti bron yaza bilərsiniz.'};
+    }
+    var extras=await dbGetAll('booking_exceptions','day_of_week=eq.'+dow+'&time_slot=eq.'+encodeURIComponent(time)+'&type=in.(temp_add,trial_add)&exception_date=gte.'+lo+'&select=id,booking_id,exception_date&order=exception_date,id',1000);
+    if(extras.length&&brons.length){
+      var absents=await dbGetAll('booking_exceptions','type=eq.absent&booking_id=in.('+brons.map(function(b){return encodeURIComponent(b.id);}).join(',')+')&exception_date=gte.'+lo+'&select=id,booking_id,exception_date&order=exception_date,id',1000);
+    }
+    var dates=extras.map(function(e){return e.exception_date;});
+    for(var j=0;j<dates.length;j++){
+      var n=slotDayCount(brons,absents||[],extras,dates[j]);
+      if(n>=MAX_PER_SLOT)return{ok:false,msg:fmt(dates[j])+' tarixində bu slot artıq doludur ('+n+'/'+MAX_PER_SLOT+', müvəqqəti və ya sınaq bronu var). Sabit bron yazmaq olmaz.'};
+    }
+    return{ok:true};
+  }catch(e){
+    return{ok:false,msg:CAPACITY_READ_FAILED};
+  }
+}
+// "Gəlməyəcək" ləğvi sabit müştərini həmin tarixə qaytarır: yer olmalıdır.
+async function checkAbsentCancelCapacity(exId){
+  try{
+    var ex=(await dbGet('booking_exceptions','id=eq.'+encodeURIComponent(exId)+'&select=id,type,booking_id,exception_date'))[0];
+    if(!ex||ex.type!=='absent'||ex.exception_date<bakuToday())return{ok:true};
+    var b=(await dbGet('bookings','id=eq.'+encodeURIComponent(ex.booking_id)+'&select=id,day_of_week,time_slot,valid_from,valid_until,is_active'))[0];
+    if(!b||b.is_active===false||!bronCovers(b,ex.exception_date))return{ok:true};
+    var same=await dbGet('booking_exceptions','type=eq.absent&booking_id=eq.'+encodeURIComponent(b.id)+'&exception_date=eq.'+ex.exception_date+'&select=id&limit=2');
+    if(same.length>1)return{ok:true};
+    var cap=await checkBookingSlotCapacity(b.day_of_week,b.time_slot,ex.exception_date);
+    if(cap.ok||cap.msg===CAPACITY_READ_FAILED)return cap;
+    return{ok:false,msg:'"Gəlməyəcək" ləğv edilmədi. '+cap.msg+' Əvvəl həmin tarixdəki müvəqqəti bronu silin.'};
+  }catch(e){
+    return{ok:false,msg:CAPACITY_READ_FAILED};
   }
 }
 
@@ -5633,7 +5683,7 @@ async function checkPermanentBronGuards(custId, day, time, source, fromDate){
     }
   }
   // Slot capacity — local + live DB, fail-closed
-  var cap=await checkBookingSlotCapacity(day,time,checkDate);
+  var cap=await checkPermanentSlotCapacity(day,time,fromDate||td());
   if(!cap.ok)return cap;
   // Live DB checks
   try{
@@ -5875,12 +5925,9 @@ async function submitNewSabitBron(){
     }
   }
 
-  // ── 4. Slot tutumu hard limit ──
-  var checkDate=getNextDateForDow(S.bronSelDate||td(),day);
-  var slotCount=getSlotCount(day,time,checkDate);
-  if(slotCount>=MAX_PER_SLOT){
-    return alert('Bu slot tam doludur ('+slotCount+'/'+MAX_PER_SLOT+'). Əvvəl mövcud bronu bağlayın və ya başqa saat seçin.');
-  }
+  // ── 4. Slot tutumu hard limit (booking-capacity-guard-v1) ──
+  var cap=await checkPermanentSlotCapacity(day,time,from||null);
+  if(!cap.ok)return alert(cap.msg);
 
   // ── 5. Note marker ──
   var marker='[source:'+source+']';
@@ -5926,6 +5973,13 @@ async function submitNewSabitBron(){
   }catch(e){alert('Xəta: '+e.message);}
   S.saving=false;render();
 }
+
+submitNewSabitBron=singleFlight(submitNewSabitBron);
+submitTempAdd=singleFlight(submitTempAdd);
+submitEditBronEx=singleFlight(submitEditBronEx);
+convertWaitlistToBron=singleFlight(convertWaitlistToBron);
+addCandidateTempBron=singleFlight(addCandidateTempBron);
+cancelAbsent=singleFlight(cancelAbsent);
 
 function filterNsbCusts(){
   var inp=document.getElementById('nsb-search');
