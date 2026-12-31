@@ -502,6 +502,19 @@ const STAFF_EMAIL_DOMAIN='staff.erge-pilates.invalid';
 const AUTH_URL=BASE.replace('/rest/v1','/auth/v1');
 const STAFF_ADMIN_URL=BASE.replace('/rest/v1','/functions/v1/staff-admin');
 const AUTH_KEY='erge_auth_v1';
+// Giriş serverinə sorğular da vaxtla məhduddur (get-retry-v1).
+const AUTH_TIMEOUT_MS=20000;
+function timeLimit(){var c=new AbortController(),t=setTimeout(function(){c.abort();},AUTH_TIMEOUT_MS);return{signal:c.signal,done:function(){clearTimeout(t);}};}
+// Ləğv edilən sorğu gözləməni dayandırır; ortaq token yeniləməsi isə davam edir.
+function untilAbort(p,signal){
+  if(!signal)return p;
+  return new Promise(function(ok,no){
+    function stop(){no(new DOMException('Aborted','AbortError'));}
+    if(signal.aborted){p.catch(function(){});return stop();}
+    signal.addEventListener('abort',stop,{once:true});
+    p.then(function(v){signal.removeEventListener('abort',stop);ok(v);},function(e){signal.removeEventListener('abort',stop);no(e);});
+  });
+}
 var AUTH={s:null,refreshing:null,verifying:null,checked:0};
 
 function authLoad(){try{var s=JSON.parse(localStorage.getItem(AUTH_KEY)||'null');return s&&s.access_token&&s.refresh_token&&s.uid&&s.sid?s:null;}catch(e){return null;}}
@@ -514,10 +527,12 @@ function authSave(j){
 function authClear(){AUTH.s=null;AUTH.checked=0;try{localStorage.removeItem(AUTH_KEY);}catch(e){}}
 function authFail(msg){authClear();resetToLogin(msg);return new Error(msg);}
 async function authToken(grant,body){
-  var r;
-  try{r=await fetch(AUTH_URL+'/token?grant_type='+grant,{method:'POST',headers:{'apikey':KEY,'Content-Type':'application/json'},body:JSON.stringify(body)});}
-  catch(e){throw new Error('Şəbəkə xətası. İnterneti yoxlayıb yenidən cəhd edin.');}
-  var j=null;try{j=await r.json();}catch(e){}
+  var r,j=null,limit=timeLimit();
+  try{
+    r=await fetch(AUTH_URL+'/token?grant_type='+grant,{method:'POST',headers:{'apikey':KEY,'Content-Type':'application/json'},body:JSON.stringify(body),signal:limit.signal});
+    try{j=await r.json();}catch(e){if(r.ok)throw e;}
+  }catch(e){throw new Error('Şəbəkə xətası. İnterneti yoxlayıb yenidən cəhd edin.');}
+  finally{limit.done();}
   return{ok:r.ok&&!!(j&&j.access_token),status:r.status,data:j};
 }
 // Etibarlı token qaytarır. stale verilibsə həmin token artıq qəbul edilmir, yenisi alınır.
@@ -544,9 +559,12 @@ async function authRefresh(old){
   return navigator.locks&&navigator.locks.request?navigator.locks.request(AUTH_KEY,run):run();
 }
 async function authWhoami(token){
-  var r=await fetch(BASE+'/rpc/whoami',{method:'POST',headers:{'apikey':KEY,'Authorization':'Bearer '+token,'Content-Type':'application/json'},body:'{}'});
-  if(!r.ok)throw new Error('Hesab yoxlanmadı (HTTP '+r.status+').');
-  return readJson(r);
+  var limit=timeLimit();
+  try{
+    var r=await fetch(BASE+'/rpc/whoami',{method:'POST',headers:{'apikey':KEY,'Authorization':'Bearer '+token,'Content-Type':'application/json'},body:'{}',signal:limit.signal});
+    if(!r.ok)throw new Error('Hesab yoxlanmadı (HTTP '+r.status+').');
+    return await readJson(r);
+  }finally{limit.done();}
 }
 // Dəqiqədə bir dəfə: hesab deaktiv edilibsə, rolu və ya parolu dəyişibsə, ekran da bağlanır (baza onsuz da dərhal bağlayır).
 async function authVerify(token){
@@ -559,15 +577,18 @@ async function authVerify(token){
 // Bazaya və Edge Function-lara bütün sorğular buradan keçir.
 async function apiFetch(url,opt){
   opt=opt||{};
-  var token=await authFresh();
-  await authVerify(token);
+  var token=await untilAbort(authFresh(),opt.signal);
+  await untilAbort(authVerify(token),opt.signal);
   if(opt.method==='DELETE'&&opt.headers&&opt.headers.Prefer==='return=minimal')opt=Object.assign({},opt,{headers:Object.assign({},opt.headers,{'Prefer':'return=minimal,count=exact'})});
-  function send(t){return fetch(url,Object.assign({},opt,{headers:Object.assign({},opt.headers,{'apikey':KEY,'Authorization':'Bearer '+t})}));}
+  // Şəbəkə xətası e.net ilə işarələnir ki, oxu təkrarı onu proqram xətasından ayırsın.
+  function send(t){return fetch(url,Object.assign({},opt,{headers:Object.assign({},opt.headers,{'apikey':KEY,'Authorization':'Bearer '+t})})).catch(function(e){if(e&&e.name==='TypeError')e.net=true;throw e;});}
   var r=await send(token);
   if(r.status===401&&url.indexOf(BASE)===0){
     // Yalnız oxu təkrarlanır; yazı heç vaxt avtomatik ikinci dəfə göndərilmir.
     if((opt.method||'GET')!=='GET'){await authFresh(token);throw new Error('Giriş yeniləndi, əməliyyat yazılmadı. Yenidən cəhd edin.');}
-    r=await send(await authFresh(token));
+    // 401 alındıqdan sonrakı xəta 401 sayılır: ümumi təkrara düşmür.
+    try{r=await send(await untilAbort(authFresh(token),opt.signal));}
+    catch(x){if(!x.status)x.status=401;throw x;}
     if(r.status===401)throw authFail('Sessiya bitib. Yenidən daxil olun.');
   }
   if((r.status===403||r.status===400)&&url.indexOf(BASE)===0){
@@ -599,12 +620,64 @@ function passwordProblem(p1,p2,role){
   return p1!==p2?'Parollar uyğun deyil.':'';
 }
 
-async function dbGet(t,p){
-  var r=await apiFetch(BASE+'/'+t+(p?'?'+p:''),{headers:H,cache:'no-store'});
-  if(!r.ok)throw new Error(await r.text());
-  var rows=await readJson(r);
-  if(!Array.isArray(rows))throw new Error('Verilənlər bazasından gözlənilən siyahı alınmadı.');
-  return rows;
+// ── OXU TƏKRARI (get-retry-v1) ──
+// Yalnız dbGet (GET) təkrarlanır: şəbəkə xətası, vaxt bitməsi, 429/502/503/504. Ən çox 3 cəhd, cəmi 35 san.
+// POST/PATCH/DELETE heç vaxt təkrarlanmır. 401-i apiFetch özü həll edir.
+const GET_TRIES=3,GET_ATTEMPT_MS=15000,GET_BUDGET_MS=35000,GET_BACKOFF=[800,2500];
+// Bir yükləmənin sorğuları bir qrupdadır: biri alınmayanda qalanları dayandırılır.
+function readGroup(){
+  var g={off:false,ctrls:new Set()};
+  g.stop=function(){g.off=true;g.ctrls.forEach(function(c){c.abort();});g.ctrls.clear();};
+  return g;
+}
+function retryAfterMs(r){
+  var v=r.headers.get('retry-after');if(!v)return 0;
+  var s=Number(v);if(isFinite(s))return Math.max(0,s*1000);
+  var t=Date.parse(v);return t?Math.max(0,t-Date.now()):0;
+}
+async function dbGet(t,p,group){
+  var url=BASE+'/'+t+(p?'?'+p:''),uid=AUTH.s&&AUTH.s.uid,start=Date.now();
+  // Çıxış edilibsə, başqa hesab girib və ya yükləmə dayandırılıbsa, nəticə istifadə olunmur.
+  function check(){
+    if(S.leaving||(AUTH.s&&AUTH.s.uid)!==uid)throw new Error('Sessiya dəyişib.');
+    if(group&&group.off)throw new Error('Oxu dayandırıldı.');
+  }
+  var last=null;
+  for(var n=1;;n++){
+    check();
+    // Telefon arxa fonda gecikdirə bilər: büdcə bitibsə, yeni cəhd başlamır.
+    if(last&&Date.now()-start>=GET_BUDGET_MS)throw last;
+    var ctrl=new AbortController(),timedOut=false,status=0,began=Date.now();
+    var timer=setTimeout(function(){timedOut=true;ctrl.abort();},Math.max(1,Math.min(GET_ATTEMPT_MS,GET_BUDGET_MS-(began-start))));
+    if(group)group.ctrls.add(ctrl);
+    try{
+      var r=await apiFetch(url,{headers:H,cache:'no-store',signal:ctrl.signal});
+      status=r.status;
+      var text='',broken=null;
+      try{text=await r.text();}catch(x){broken=x;}
+      // Status məlumdursa, o əsasdır: cavab mətni oxunmasa belə 400/403 təkrarlanmır.
+      if(!r.ok){var bad=new Error(text||'HTTP '+status);bad.status=status;bad.retryAfter=retryAfterMs(r);throw bad;}
+      if(broken){if(broken.name==='TypeError')broken.net=true;throw broken;}
+      var rows=cleanKeys(JSON.parse(text));
+      if(!Array.isArray(rows))throw new Error('Verilənlər bazasından gözlənilən siyahı alınmadı.');
+      check();
+      return rows;
+    }catch(e){
+      clearTimeout(timer);
+      var expired=timedOut&&e&&(e.name==='AbortError'||e.net);
+      var kind=group&&group.off?'':e.status?([429,502,503,504].indexOf(e.status)>=0?'http':''):expired?'timeout':e.net?'network':'';
+      var delay=Math.max((GET_BACKOFF[n-1]||0)+Math.random()*400,e.retryAfter||0);
+      var again=!!kind&&n<GET_TRIES&&Date.now()-start+delay+1000<GET_BUDGET_MS;
+      // Jurnalda yalnız cədvəl və səhifə: filtr, token və şəxsi məlumat yazılmır.
+      if(!(group&&group.off))console.warn('get-retry '+JSON.stringify({table:t,offset:(/offset=(\d+)/.exec(p||'')||[])[1]||'0',attempt:n,ms:Date.now()-began,status:status,kind:kind||'other',again:again}));
+      last=expired?new Error('Server vaxtında cavab vermədi.'):e;
+      if(!again)throw last;
+      await new Promise(function(ok){setTimeout(ok,delay);});
+    }finally{
+      clearTimeout(timer);
+      if(group)group.ctrls.delete(ctrl);
+    }
+  }
 }
 // Sorğuları 6-6 paralel icra edir; nəticələrin sırası giriş sırası ilə eynidir (load-speed-v1).
 async function inGroups(items,run){
@@ -613,9 +686,11 @@ async function inGroups(items,run){
   return out;
 }
 // Birinci səhifə tək oxunur; doludursa qalanları 6-6 paralel. Sıra və dayanma qaydası əvvəlki kimidir (load-speed-v1).
-async function dbGetAll(t,p,chunk){
+async function dbGetAll(t,p,chunk,group){
   chunk=chunk||1000;
-  function page(offset){return dbGet(t,(p?p+'&':'')+'limit='+chunk+'&offset='+offset);}
+  var own=!group;group=group||readGroup();
+  function page(offset){return dbGet(t,(p?p+'&':'')+'limit='+chunk+'&offset='+offset,group);}
+  try{
   var out=await page(0);
   if(out.length<chunk)return out;
   var offset=chunk;
@@ -630,6 +705,7 @@ async function dbGetAll(t,p,chunk){
   }
   console.warn('dbGetAll safety stop',t,out.length);
   return out;
+  }catch(e){if(own)group.stop();throw e;}
 }
 async function dbPost(t,b){
   var r=await apiFetch(BASE+'/'+t,{method:'POST',headers:H,body:JSON.stringify(b)});
@@ -1398,33 +1474,49 @@ async function fetchAttByDate(date){
 }
 
 // Faiz sütunu bazada bağlıdır; yalnız menecer və admin instructor_rates() ilə alır.
-async function fetchInstructors(order){
-  var res=await Promise.all([dbGetAll('instructors','select=id,full_name,is_active&order='+order,1000),
+async function fetchInstructors(order,group){
+  var res=await Promise.all([dbGetAll('instructors','select=id,full_name,is_active&order='+order,1000,group),
     canSeeSalaryReport()?dbPost('rpc/instructor_rates',{}):[]]);
   var pct={};res[1].forEach(function(x){pct[x.id]=x.commission_pct;});
   res[0].forEach(function(x){if(x.id in pct)x.commission_pct=pct[x.id];});
   return res[0];
 }
+// Yeni yükləmə başlayanda köhnəsi dayandırılır və onun nəticəsi ekrana yazılmır.
+var loadSeq=0,loadGroup=null;
 async function loadAll(){
+  if(loadGroup)loadGroup.stop();
+  var seq=++loadSeq,userId=S.currentUser&&S.currentUser.id,group=loadGroup=readGroup();
+  function stale(){return seq!==loadSeq||(S.currentUser&&S.currentUser.id)!==userId;}
   S.loading=true;S.err=null;render();
   try{
     var res=await Promise.all([
-      dbGet('programs','order=sort_order'),
-      dbGet('accounts','order=sort_order&is_active=eq.true'),
-      fetchInstructors('full_name,id'),
-      dbGetAll('customers','order=name,id',1000),
-      dbGetAll('subscriptions','order=start_date.desc,id',1000),
-      dbGetAll('attendances','order=class_date.desc,id',1000)
+      dbGet('programs','order=sort_order',group),
+      dbGet('accounts','order=sort_order&is_active=eq.true',group),
+      fetchInstructors('full_name,id',group),
+      dbGetAll('customers','order=name,id',1000,group),
+      dbGetAll('subscriptions','order=start_date.desc,id',1000,group),
+      dbGetAll('attendances','order=class_date.desc,id',1000,group)
     ]);
+    if(stale())return;
     var allAtts=res[5];
     D.programs=res[0];D.accounts=res[1]||[];D._allInstructors=res[2];D.instructors=res[2].filter(function(x){return x.is_active!==false;});D.customers=res[3];
     D.subscriptions=res[4];D.attendances=allAtts||[];D.attFull=true;
     // Fetch today's attendances from DB directly
     try{
-      var todayAtts=await dbGet('attendances','class_date=eq.'+td()+'&order=class_time');
+      var todayAtts=await dbGet('attendances','class_date=eq.'+td()+'&order=class_time',group);
+      if(stale())return;
       S.selDateAtts=todayAtts||[];S.selDateResultDate=td();
-    }catch(e){S.selDateAtts=[];}
-  }catch(e){S.err='Verilənlər bazasına qoşulmaq olmadi: '+e.message;D.attFull=false;}
+    }catch(e){
+      if(stale())return;
+      // Ayrıca oxu alınmasa, yenicə yüklənmiş tam siyahıdan götürülür: boş siyahı göstərilmir.
+      S.selDateAtts=D.attendances.filter(function(x){return x.class_date===td();}).sort(function(a,b){return String(a.class_time||'').localeCompare(String(b.class_time||''));});
+      S.selDateResultDate=td();
+    }
+  }catch(e){
+    group.stop();
+    if(stale())return;
+    S.err='Verilənlər bazasına qoşulmaq olmadi: '+e.message;D.attFull=false;
+  }
   S.loading=false;render();
 }
 
@@ -1929,7 +2021,7 @@ function render(){
     +'</div>';
   var _viewLabels={home:'Əsas səhifə',att:'Davamiyyət',cust:'Müştərilər',admin:'Admin',report:'Hesabat',kassa:'Kassa',leads:'CRM / Lead',bron:'Qrup Yerləri',clientRequests:'Müraciətlər',payroll:'Ödənişlər'};
   var h='<a class="skip-link" href="#main-content">Əsas məzmuna keç</a><header class="topbar">'
-    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">booking-capacity-guard-v1</small></div>'
+    +'<div class="logo">ERGE <span>PILATES</span><small class="build-marker">get-retry-v1</small></div>'
     +'<button id="app-menu-toggle" class="menu-toggle" aria-controls="app-nav" aria-expanded="'+!!S.uiNavOpen+'" onclick="uiToggleMenu()">'
     +'<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>'
     +'<span class="menu-view-label">'+escHtml(_viewLabels[S.view]||'Menyu')+'</span><span class="menu-caption">Menyu</span></button>'
@@ -11531,17 +11623,17 @@ function dedupeRowsById(rows){
 
 // Səhifələri 6-6 paralel oxuyur; sıra dbGetAll ilə eynidir (audit-speed-v1).
 async function dbGetAllParallel(t,p){
-  var out=[],size=1000,batch=6,offset=0;
-  while(true){
+  var out=[],size=1000,batch=6,offset=0,group=readGroup();
+  try{while(true){
     var reqs=[];
-    for(var i=0;i<batch;i++)reqs.push(dbGet(t,(p?p+'&':'')+'limit='+size+'&offset='+(offset+i*size)));
+    for(var i=0;i<batch;i++)reqs.push(dbGet(t,(p?p+'&':'')+'limit='+size+'&offset='+(offset+i*size),group));
     var pages=await Promise.all(reqs);
     for(var j=0;j<pages.length;j++){
       out=out.concat(pages[j]);
       if(pages[j].length<size)return out;
     }
     offset+=batch*size;
-  }
+  }}catch(e){group.stop();throw e;}
 }
 async function fetchDataIntegritySnapshot(){
   var snap={customers:[],subscriptions:[],attendances:[],transactions:[],bookings:[]};
